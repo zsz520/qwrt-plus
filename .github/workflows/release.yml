@@ -53,7 +53,7 @@ jobs:
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          name: usbwan ${{ github.ref_name }}
+          name: qwrt-plus ${{ github.ref_name }}
           files: dist/*.ipk
           generate_release_notes: true
           fail_on_unmatched_files: true

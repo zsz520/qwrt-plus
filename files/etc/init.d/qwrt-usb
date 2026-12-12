@@ -319,7 +319,7 @@ locked() {
 
 apply() {
 	locked || { logger -t qwrt-usb "忙，跳过本次 apply"; return 0; }
-	trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM HUP
+	trap 'rm -rf "$LOCK" 2>/dev/null' EXIT INT TERM HUP
 	load_cfg
 	if [ "$enabled" = "1" ]; then
 		rm -f "$STOPPED"
@@ -328,17 +328,17 @@ apply() {
 		teardown_body
 		touch "$STOPPED"
 	fi
-	rmdir "$LOCK" 2>/dev/null
+	rm -rf "$LOCK" 2>/dev/null
 	trap - EXIT INT TERM HUP
 	return 0
 }
 
 teardown() {
 	locked || { logger -t qwrt-usb "忙，跳过本次拆除"; return 0; }
-	trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM HUP
+	trap 'rm -rf "$LOCK" 2>/dev/null' EXIT INT TERM HUP
 	teardown_body
 	touch "$STOPPED"
-	rmdir "$LOCK" 2>/dev/null
+	rm -rf "$LOCK" 2>/dev/null
 	trap - EXIT INT TERM HUP
 	return 0
 }

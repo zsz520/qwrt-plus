@@ -117,22 +117,33 @@ locked() {
 
 apply() {
 	locked || { logger -t qwrt-ap "忙，跳过"; return 0; }
+	trap 'rm -rf "$LOCK"' EXIT INT TERM HUP
 	load_cfg
 
 	if [ "$enabled" != "1" ]; then
-		rmdir "$LOCK" 2>/dev/null
+		rm -rf "$LOCK" 2>/dev/null
 		restore
 		return 0
 	fi
 
 	local brdev old
 	brdev=$(br_dev)
-	[ -n "$brdev" ] || { logger -t qwrt-ap "找不到 br-lan 设备段，放弃"; rmdir "$LOCK" 2>/dev/null; return 1; }
+	[ -n "$brdev" ] || { logger -t qwrt-ap "找不到 br-lan 设备段，放弃"; rm -rf "$LOCK" 2>/dev/null; return 1; }
 
-	# 幂等：已是 AP 且上联口没变 → 直接跳过；换了上联口则把旧口摘掉
+	# 幂等：已是 AP、上联口和管理方式都没变 → 直接跳过；换了上联口则把旧口摘掉
 	old=$(uci -q get "$CONF.ap.old_uplink")
-	if is_ap && [ "$old" = "$uplink" ] && lan_has_port "$brdev" "$uplink"; then
-		rmdir "$LOCK" 2>/dev/null
+	local want_proto="dhcp" cur_proto mgmt_same=0
+	[ "$mgmt" = "static" ] && want_proto="static"
+	cur_proto=$(uci -q get network.lan.proto)
+	if [ "$cur_proto" = "$want_proto" ]; then
+		if [ "$want_proto" = "static" ]; then
+			[ "$(uci -q get network.lan.ipaddr)" = "$ipaddr" ] && mgmt_same=1
+		else
+			mgmt_same=1
+		fi
+	fi
+	if is_ap && [ "$old" = "$uplink" ] && lan_has_port "$brdev" "$uplink" && [ "$mgmt_same" = "1" ]; then
+		rm -rf "$LOCK" 2>/dev/null
 		logger -t qwrt-ap "AP 模式无变化，跳过"
 		return 0
 	fi
@@ -185,7 +196,7 @@ apply() {
 		uci set "firewall.@zone[$lz].forward=ACCEPT"
 		uci set "firewall.@zone[$lz].masq=0"
 	}
-	[ -n "$wz" ] && uci set "firewall.@zone[$wz].network=''"
+	[ -n "$wz" ] && uci -q delete "firewall.@zone[$wz].network"
 	uci commit firewall
 
 	# 5) 停掉不需要的服务
@@ -193,13 +204,17 @@ apply() {
 	/etc/init.d/odhcpd stop >/dev/null 2>&1
 	/etc/init.d/odhcpd disable >/dev/null 2>&1
 
-	# 6) 生效
-	/etc/init.d/network restart >/dev/null 2>&1
-	/etc/init.d/firewall reload >/dev/null 2>&1
+	# 6) 先把不涉及断网的重载做完（管理 IP 还没变）
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1
+	/etc/init.d/firewall reload >/dev/null 2>&1
 
+	# 7) 标记 + 释放锁（放在重启网络之前：重启会让 SSH/CGI 断开，
+	#    脚本可能被 SIGHUP 杀掉，所以关键状态必须先落地）
 	touch "$MARK"
-	rmdir "$LOCK" 2>/dev/null
+	rm -rf "$LOCK"
+
+	# 8) 最后再重启网络：后台执行，netifd 自己会完成，不依赖本脚本存活
+	( sleep 1; /etc/init.d/network restart >/dev/null 2>&1 ) &
 
 	# 7) 保底：60 秒还没地址就补一个（避开常见上游网段）
 	if [ "$mgmt" = "dhcp" ]; then
@@ -219,6 +234,7 @@ apply() {
 
 restore() {
 	locked || { logger -t qwrt-ap "忙，跳过"; return 0; }
+	trap 'rm -rf "$LOCK"' EXIT INT TERM HUP
 
 	if [ -d "$BK" ]; then
 		# 只还原网络相关，保留 AP 期间对 WiFi 的调整
@@ -239,7 +255,7 @@ restore() {
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1
 	/etc/init.d/qwrt-usb apply  >/dev/null 2>&1
 
-	rmdir "$LOCK" 2>/dev/null
+	rm -rf "$LOCK" 2>/dev/null
 	logger -t qwrt-ap "已恢复路由模式"
 	return 0
 }

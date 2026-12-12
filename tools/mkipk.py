@@ -48,7 +48,8 @@ POSTINST = """#!/bin/sh
 	rm -f /var/run/qwrt-usb.stopped
 	rm -rf /var/run/qwrt-usb.lock
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb enable
-	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply >/dev/null 2>&1
+	# AP 模式下不要拉起 USB 共享（会重建 wwan 并和桥接冲突）
+	[ -f /etc/qwrt-plus/ap.active ] || { [ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply >/dev/null 2>&1; }
 	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd enable
 	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd restart
 	[ -x /etc/init.d/qwrt-led ] && /etc/init.d/qwrt-led enable

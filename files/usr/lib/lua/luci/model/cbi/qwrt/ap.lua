@@ -114,11 +114,10 @@ end
 
 m.on_after_commit = function()
 	local c = require "luci.model.uci".cursor()
-	if c:get("qwrt-plus", "ap", "enabled") == "1" then
-		luci.sys.call("/etc/init.d/qwrt-ap apply >/dev/null 2>&1")
-	else
-		luci.sys.call("/etc/init.d/qwrt-ap restore >/dev/null 2>&1")
-	end
+	local act = (c:get("qwrt-plus", "ap", "enabled") == "1") and "apply" or "restore"
+	-- 切换会重启网络（管理 IP 会变，最长等 60 秒 DHCP），必须脱离 CGI 进程运行，
+	-- 否则 HTTP 请求结束时脚本会被一起杀掉，留下未完成的配置和残留锁。
+	luci.sys.call("/etc/init.d/qwrt-ap " .. act .. " >/dev/null 2>&1")
 end
 
 return m

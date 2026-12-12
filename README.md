@@ -13,6 +13,7 @@ QWRT / OpenWrt 上的一堆「本该有但没有」的小功能，打包成一�
 |---|---|---|---|
 | **USB 网络共享** | 系统 → QWRT 增强 → USB 网络共享 | ✅ 已发布 | 手机插 USB 口即可整网（含有线 + WiFi）上网，并把手机的 IPv6 `/64` 中继给 LAN；USB 优先、有线兜底。可完全替代 `luci-app-modemdata` 的 USB 共享部分 |
 | **WiFi 快捷设置** | 系统 → QWRT 增强 → WiFi 快捷设置 | ✅ 已发布 | 勾选多个 SSID，一次批量改 WiFi 名/密码；「合并为同一名称」一键做 2.4G/5G 合一；开放网络设密码自动升级 WPA2 |
+| **LED 配置** | 系统 → QWRT 增强 → LED 配置 | ✅ 已发布 | 按联网状态驱动状态灯：未联网红灯、联网绿灯；红/绿灯从本机 `/sys/class/leds` 自动枚举，可指定其它灯常灭 |
 | **一键 AP 模式** | 系统 → QWRT 增强 → 一键 AP 模式 | ✅ 已发布 | 上联口桥进 LAN，管理地址交给上级主路由（AC）下发，关本机 DHCP/NAT，一台路由器秒变 AP |
 | 更多 | — | 规划中 | 想到再加，欢迎提 issue |
 
@@ -104,6 +105,49 @@ uci commit; /etc/init.d/odhcpd restart
 - 保存后默认执行 `wifi reload`（可关），已连接设备会重连
 - **密码不落地**：写入 `/etc/config/wireless` 后，表单里的明文会被立刻清空，不会留在 `/etc/config/qwrt-plus`
 
+
+---
+
+# 模块四：LED 配置
+
+按联网状态驱动状态灯：**未联网红灯、联网绿灯**。不同设备的 LED 名字完全不同，所以红/绿灯都是页面里
+从 `/sys/class/leds` 实时枚举出来的下拉，不写死任何名字。
+
+菜单在 **系统 → QWRT 增强 → LED 配置**（英文 `System → QWRT Plus → LED`）。
+
+## 4.1 判定与驱动
+
+| 项 | 说明 |
+|---|---|
+| 联网判定 | `route`（有默认路由即算联网，快）或 `ping`（探测 `host`，准）|
+| 驱动方式 | 先把 LED 的 `trigger` 置 `none` 抢控制权，再写 `brightness`；每轮重写，别的守护进程改了也会被拉回 |
+| 刷新间隔 | 默认 10 秒（最小 3 秒）|
+| 其它灯 | 可填 `blue:status` 之类，强制常灭 |
+| 关闭开关 | 停掉守护进程，并把它动过的 LED 的 `trigger` 与亮度**还原**成进入前的值 |
+
+本机（JDCloud AX1800 Pro / 亚瑟）实测 LED：`red:status`、`green:status`、`blue:status`、`mmc0::`。
+
+## 4.2 命令
+
+```sh
+/etc/init.d/qwrt-led start|stop|restart
+cat /var/run/qwrt-led.state        # online / offline
+```
+
+配置段 `/etc/config/qwrt-plus`：
+
+| 项 | 默认 | 说明 |
+|---|---|---|
+| enabled | 1 | 总开关 |
+| red | red:status | 未联网时点亮的灯 |
+| green | green:status | 已联网时点亮的灯 |
+| others | 空 | 强制常灭的灯，空格分隔 |
+| check | route | `route` / `ping` |
+| host | 223.5.5.5 | `check=ping` 时的探测目标 |
+| interval | 10 | 刷新间隔（秒，最小 3）|
+
+> 只有一个灯的设备：红绿选同一个即可，灯会按状态亮灭。
+> 若固件里另有守护进程（例如 `qmodem_led`）也控同一批灯，本模块每轮重写会把它覆盖回来。
 
 ---
 

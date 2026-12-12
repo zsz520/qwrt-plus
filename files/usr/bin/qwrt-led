@@ -1,0 +1,123 @@
+#!/bin/sh
+# qwrt-led - 按联网状态驱动状态灯（未联网红灯 / 联网绿灯），可自定义
+#   - 只写 /sys/class/leds/<name>/brightness，先把 trigger 置 none 抢过控制权
+#   - 每轮都重写一次，其它守护进程（如 qmodem_led）改了也会被拉回来
+#   - stop 时还原进入前的 trigger 与亮度
+CONF=qwrt-plus
+SEC=led
+ORIG=/var/run/qwrt-led.orig
+STATE=/var/run/qwrt-led.state
+
+log() { logger -t qwrt-led "$*"; }
+
+# 用 1 秒粒度等待，保证 SIGTERM 能在 1 秒内被处理（整段 sleep 会被 ash 延后到结束时才执行 trap）
+wait_s() {
+	local i=0
+	while [ "$i" -lt "$1" ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+}
+
+led_exists() { [ -d "/sys/class/leds/$1" ]; }
+
+led_set() {
+	local name="$1" val="$2"
+	led_exists "$name" || return 0
+	[ "$(cat "/sys/class/leds/$name/trigger" 2>/dev/null)" = "none" ] \
+		|| echo none > "/sys/class/leds/$name/trigger" 2>/dev/null
+	echo "$val" > "/sys/class/leds/$name/brightness" 2>/dev/null
+}
+
+save_orig() {
+	: > "$ORIG"
+	local l n t b
+	for l in "$@"; do
+		led_exists "$l" || continue
+		n="$l"
+		t=$(cat "/sys/class/leds/$l/trigger" 2>/dev/null | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
+		b=$(cat "/sys/class/leds/$l/brightness" 2>/dev/null)
+		echo "$n|${t:-none}|${b:-0}" >> "$ORIG"
+	done
+}
+
+restore_orig() {
+	[ -f "$ORIG" ] || return 0
+	local name trig bri
+	while IFS='|' read -r name trig bri; do
+		led_exists "$name" || continue
+		echo "$trig" > "/sys/class/leds/$name/trigger" 2>/dev/null
+		[ "$trig" = "none" ] && echo "${bri:-0}" > "/sys/class/leds/$name/brightness" 2>/dev/null
+	done < "$ORIG"
+	rm -f "$ORIG"
+}
+
+# 联网判定：存在默认路由，且（check=ping 时）能 ping 通目标
+is_online() {
+	local check="$1" host="$2" n
+	ip route show default 2>/dev/null | grep -q '^default' || return 1
+	[ "$check" = "ping" ] || return 0
+	n=$(ping -c 1 -W 2 "$host" 2>/dev/null | grep -c 'bytes from')
+	[ "$n" -ge 1 ]
+}
+
+main() {
+	local enabled red green others check host interval was
+	config_load "$CONF" 2>/dev/null
+	config_get_bool enabled "$SEC" enabled 1
+	config_get red      "$SEC" red      "red:status"
+	config_get green    "$SEC" green    "green:status"
+	config_get others   "$SEC" others   ""
+	config_get check    "$SEC" check    "route"
+	config_get host     "$SEC" host     "223.5.5.5"
+	config_get interval "$SEC" interval "10"
+
+	[ "$enabled" = "1" ] || { log "已禁用，退出"; return 0; }
+
+	case "$interval" in ''|*[!0-9]*) interval=10 ;; esac
+	[ "$interval" -ge 3 ] || interval=3
+
+	save_orig $red $green $others
+	log "启动：红=$red 绿=$green 其它=${others:-无} 判定=$check 间隔=${interval}s"
+
+	trap 'restore_orig; log "已还原 LED 原始状态"; exit 0' TERM INT
+
+	while :; do
+		# 配置被改动后热生效
+		config_load "$CONF" 2>/dev/null
+		config_get_bool enabled "$SEC" enabled 1
+		[ "$enabled" = "1" ] || break
+		config_get red      "$SEC" red      "red:status"
+		config_get green    "$SEC" green    "green:status"
+		config_get others   "$SEC" others   ""
+		config_get check    "$SEC" check    "route"
+		config_get host     "$SEC" host     "223.5.5.5"
+		config_get interval "$SEC" interval "10"
+		case "$interval" in ''|*[!0-9]*) interval=10 ;; esac
+		[ "$interval" -ge 3 ] || interval=3
+
+		if is_online "$check" "$host"; then
+			[ "$red" != "$green" ] && led_set "$red" 0
+			led_set "$green" 255
+			was=online
+		else
+			[ "$red" != "$green" ] && led_set "$green" 0
+			led_set "$red" 255
+			was=offline
+		fi
+		local l
+		for l in $others; do led_set "$l" 0; done
+
+		[ "$(cat "$STATE" 2>/dev/null)" = "$was" ] || {
+			echo "$was" > "$STATE"
+			log "状态：$was"
+		}
+		wait_s "$interval"
+	done
+
+	restore_orig
+	return 0
+}
+
+. /lib/functions.sh
+main "$@"

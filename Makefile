@@ -11,7 +11,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/qwrt-plus
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=QWRT Plus - USB tethering, WiFi quick setup, one-click AP
+  TITLE:=QWRT Plus - USB tethering, WiFi quick setup, one-click AP, LED
   DEPENDS:=+luci-base +odhcpd-ipv6only
   PKGARCH:=all
 endef
@@ -40,9 +40,11 @@ define Package/qwrt-plus/install
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-usb $(1)/etc/init.d/qwrt-usb
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-ap $(1)/etc/init.d/qwrt-ap
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-wd $(1)/etc/init.d/qwrt-wd
+	$(INSTALL_BIN) ./files/etc/init.d/qwrt-led $(1)/etc/init.d/qwrt-led
 
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) ./files/usr/bin/qwrt-watch $(1)/usr/bin/qwrt-watch
+	$(INSTALL_BIN) ./files/usr/bin/qwrt-led $(1)/usr/bin/qwrt-led
 
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/99-qwrt-usb $(1)/etc/hotplug.d/iface/99-qwrt-usb
@@ -61,6 +63,7 @@ define Package/qwrt-plus/install
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/usb.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/usb.lua
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/ap.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/ap.lua
+	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/led.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/led.lua
 endef
 
 define Package/qwrt-plus/postinst
@@ -72,6 +75,8 @@ define Package/qwrt-plus/postinst
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply
 	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd enable
 	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd restart
+	[ -x /etc/init.d/qwrt-led ] && /etc/init.d/qwrt-led enable
+	[ -x /etc/init.d/qwrt-led ] && /etc/init.d/qwrt-led restart
 }
 exit 0
 endef

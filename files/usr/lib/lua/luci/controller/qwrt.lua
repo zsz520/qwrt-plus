@@ -31,4 +31,6 @@ function index()
 		T("WiFi Quick Setup", "WiFi 快捷设置"), 20)
 	entry({"admin", "system", "qwrt", "ap"}, cbi("qwrt/ap"),
 		T("One-click AP", "一键 AP 模式"), 30)
+	entry({"admin", "system", "qwrt", "led"}, cbi("qwrt/led"),
+		T("LED", "LED 配置"), 40)
 end

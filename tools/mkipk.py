@@ -26,7 +26,7 @@ ARCH = "all"
 MAINTAINER = "zsz520 <zsz520@users.noreply.github.com>"
 DEPENDS = "luci-base, odhcpd-ipv6only"
 SECTION = "net"
-DESCRIPTION_SHORT = "QWRT Plus: USB tethering, WiFi quick setup, one-click AP"
+DESCRIPTION_SHORT = "QWRT Plus: USB tethering, WiFi quick setup, one-click AP, LED"
 DESCRIPTION_LONG = (
     "USB tethering: creates network.wwan + firewall zone, relays the phone's IPv6 "
     "/64 to LAN clients via odhcpd relay, prefers USB over the wired WAN. "
@@ -51,6 +51,8 @@ POSTINST = """#!/bin/sh
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply >/dev/null 2>&1
 	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd enable
 	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd restart
+	[ -x /etc/init.d/qwrt-led ] && /etc/init.d/qwrt-led enable
+	[ -x /etc/init.d/qwrt-led ] && /etc/init.d/qwrt-led restart
 }
 exit 0
 """

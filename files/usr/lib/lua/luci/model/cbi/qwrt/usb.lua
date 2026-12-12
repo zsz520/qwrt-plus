@@ -14,20 +14,55 @@ local function sh(cmd)
 	return (r:gsub("%s+$", ""))
 end
 
--- 页面渲染时取一次实时状态（只读）
+local function esc(x)
+	return (tostring(x or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
 -- 与 qwrt-usb 的探测保持一致：先固定顺序，再任意 USB 网卡（如 cdc_ether 的 eth4）
 local dev = sh("for d in rmnet_mhi0.1 wwan0.1 wwan0_1 wwan0 usb0; do "
 	.. "[ -d /sys/class/net/$d ] && { echo $d; exit 0; }; done; "
 	.. "for d in /sys/class/net/*; do n=${d##*/}; "
 	.. "case $n in lo|br-*|ath*|wifi*|bond*|dummy*|teql*|ifb*|erspan*|gre*|gretap*|sit*|tunl*|ip6*|soc*) continue;; esac; "
 	.. "r=$(readlink -f $d/device 2>/dev/null); case $r in */usb*) echo $n; exit 0;; esac; done")
-local v4, v6, gw6 = "", "", ""
+
+-- 一次性收集字段（每条 echo 一行，避免 printf 的转义问题）
+local info = {}
 if dev ~= "" then
-	v4  = sh("ip -4 addr show " .. dev .. " | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1")
-	v6  = sh("ip -6 addr show " .. dev .. " | grep -m1 'scope global' | sed 's/.*inet6 //;s/ .*//'")
-	gw6 = sh("ip -6 route show default | head -1 | sed 's/.*via \\([0-9a-f:]*\\).*/\\1/'")
+	local raw = sh("d=" .. dev .. "; "
+		.. "idev=$(readlink -f /sys/class/net/$d/device 2>/dev/null); pdev=$(dirname $idev); "
+		.. "echo \"drv=$(basename $(readlink -f /sys/class/net/$d/device/driver 2>/dev/null) 2>/dev/null)\"; "
+		.. "echo \"vend=$(cat $pdev/manufacturer 2>/dev/null)\"; "
+		.. "echo \"prod=$(cat $pdev/product 2>/dev/null)\"; "
+		.. "echo \"vid=$(cat $pdev/idVendor 2>/dev/null)\"; "
+		.. "echo \"pid=$(cat $pdev/idProduct 2>/dev/null)\"; "
+		.. "echo \"serial=$(cat $pdev/serial 2>/dev/null)\"; "
+		.. "echo \"usbrev=$(cat $pdev/version 2>/dev/null)\"; "
+		.. "echo \"mac=$(cat /sys/class/net/$d/address 2>/dev/null)\"; "
+		.. "echo \"mtu=$(cat /sys/class/net/$d/mtu 2>/dev/null)\"; "
+		.. "echo \"carrier=$(cat /sys/class/net/$d/carrier 2>/dev/null)\"; "
+		.. "echo \"speed=$(cat /sys/class/net/$d/speed 2>/dev/null)\"; "
+		.. "echo \"state=$(cat /sys/class/net/$d/operstate 2>/dev/null)\"; "
+		.. "echo \"v4=$(ip -4 addr show $d 2>/dev/null | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1)\"; "
+		.. "echo \"gw4=$(ip route show default 2>/dev/null | grep -m1 ' dev $d ' | sed 's/.*via \\([0-9.]*\\).*/\\1/')\"; "
+		.. "echo \"v6=$(ip -6 addr show $d 2>/dev/null | grep -m1 'scope global' | sed 's/.*inet6 //;s/ .*//')\"; "
+		.. "echo \"gw6=$(ip -6 route show default 2>/dev/null | grep -m1 ' dev $d ' | sed 's/.*via \\([0-9a-f:]*\\).*/\\1/')\"; "
+		.. "echo \"wwan=$(ubus call network.interface.wwan status 2>/dev/null | grep -q '\\\"up\\\": true' && echo up || echo down)\"; "
+		.. "echo \"uptime=$(ubus call network.interface.wwan status 2>/dev/null | sed -n 's/.*\\\"uptime\\\": \\([0-9]*\\).*/\\1/p' | head -1)\"; "
+		.. "echo \"metric=$(ip route show default 2>/dev/null | grep -m1 ' dev $d ' | sed -n 's/.*metric \\([0-9]*\\).*/\\1/p')\"; "
+		.. "echo \"zone=$(uci -q get firewall.@zone[1].network)\"; "
+		.. "echo \"ra=$(uci -q get dhcp.lan.ra)\"; "
+		.. "echo \"mode=$(uci -q get qwrt-plus.usb.device)\"; "
+		.. "echo \"ap=$(test -f /etc/qwrt-ap.active && echo on || echo off)\"; "
+	)
+	for k, v in raw:gmatch("([%w_]+)=([^\n]*)") do info[k] = v end
 end
-local ra = sh("uci -q get dhcp.lan.ra")
+
+local function pair(a, b)
+	if (a == nil or a == "") and (b == nil or b == "") then return "" end
+	if a == nil or a == "" then return b end
+	if b == nil or b == "" then return a end
+	return a .. ":" .. b
+end
 
 m = Map("qwrt-plus",
 	T("USB Tethering", "USB 网络共享"),
@@ -45,22 +80,68 @@ local live = st:option(DummyValue, "_live", "")
 live.rawhtml = true
 live.cfgvalue = function()
 	if dev == "" then
-		return T("<span style=\"color:#c00\">No USB interface detected</span>",
-		         "<span style=\"color:#c00\">未检测到 USB 网卡</span>")
+		return T("<span style=\"color:#c00\">No USB interface detected "
+			.. "(plug in a phone or USB dongle)</span>",
+			"<span style=\"color:#c00\">未检测到 USB 网卡（请插手机或随身 WiFi）</span>")
 	end
-	local rows = {
-		{ T("Device", "设备"), dev },
-		{ T("IPv4", "IPv4"), (v4 ~= "" and v4) or T("(waiting for DHCP)", "（等待 DHCP）") },
-		{ T("IPv6", "IPv6"), (v6 ~= "" and v6) or T("(none)", "（无）") },
-		{ T("IPv6 gateway", "IPv6 网关"), (gw6 ~= "" and gw6) or "-" },
-		{ T("IPv6 relay", "IPv6 中继"), (ra == "relay") and T("on", "已开启") or T("off", "关闭") },
+
+	local up = tonumber(info.uptime or "")
+	local uptime_s = up and string.format("%d %s %d %s",
+		math.floor(up / 3600), T("h", "时"), math.floor((up % 3600) / 60), T("m", "分")) or "-"
+	local spd = tonumber(info.speed or "")
+	local speed_s = (spd and spd > 0) and (spd .. " Mbps") or "-"
+
+	local groups = {
+		{
+			title = T("USB device", "USB 设备"),
+			rows = {
+				{ T("Interface", "网卡"), esc(dev) },
+				{ T("Driver", "驱动"), esc(info.drv ~= "" and info.drv or "-") },
+				{ T("Model", "型号"), esc(info.prod ~= "" and info.prod or "-") },
+				{ T("Vendor", "厂商"), esc(info.vend ~= "" and info.vend or "-") },
+				{ "VID:PID", esc(pair(info.vid, info.pid)) },
+				{ T("Serial", "序列号"), esc(info.serial ~= "" and info.serial or "-") },
+				{ T("USB version", "USB 版本"), esc(info.usbrev ~= "" and info.usbrev or "-") },
+				{ T("MAC", "MAC"), esc(info.mac ~= "" and info.mac or "-") },
+				{ T("Link", "链路"), (info.carrier == "1")
+					and T("<span style=\"color:#080\">up</span>", "<span style=\"color:#080\">已连通</span>")
+					or T("<span style=\"color:#c00\">down</span>", "<span style=\"color:#c00\">未连通</span>")
+					.. " (" .. esc(info.state or "-") .. ")" },
+				{ T("Speed / MTU", "速率 / MTU"), esc(speed_s .. " / " .. (info.mtu ~= "" and info.mtu or "-")) },
+				{ T("Selection", "选择方式"), (info.mode == "auto")
+					and T("auto (detected)", "自动探测") or T("manual", "手动指定") },
+			},
+		},
+		{
+			title = T("Network", "网络状态"),
+			rows = {
+				{ T("IPv4", "IPv4"), esc(info.v4 ~= "" and info.v4 or T("(waiting for DHCP)", "（等待 DHCP）")) },
+				{ T("IPv4 gateway", "IPv4 网关"), esc(info.gw4 ~= "" and info.gw4 or "-") },
+				{ T("IPv6", "IPv6"), esc(info.v6 ~= "" and info.v6 or T("(none)", "（无）")) },
+				{ T("IPv6 gateway", "IPv6 网关"), esc(info.gw6 ~= "" and info.gw6 or "-") },
+				{ "wwan", (info.wwan == "up")
+					and T("<span style=\"color:#080\">up</span>", "<span style=\"color:#080\">已上线</span>")
+					or T("<span style=\"color:#c00\">down</span>", "<span style=\"color:#c00\">未上线</span>") },
+				{ T("Uptime", "运行时长"), esc(uptime_s) },
+				{ T("Route metric", "路由 metric"), esc(info.metric ~= "" and info.metric or "-") },
+				{ T("IPv6 relay", "IPv6 中继"), (info.ra == "relay") and T("on", "已开启") or T("off", "关闭") },
+				{ T("Firewall wan zone", "防火墙 wan 区"), esc(info.zone ~= "" and info.zone or "-") },
+				{ T("AP mode", "AP 模式"), (info.ap == "on") and T("on", "已开启") or T("off", "关闭") },
+			},
+		},
 	}
-	local out = "<table style=\"font-size:95%\">"
-	for _, r in ipairs(rows) do
-		out = out .. "<tr><td style=\"padding-right:12px;color:#666\">" .. r[1]
-			.. "</td><td>" .. r[2] .. "</td></tr>"
+
+	local out = ""
+	for _, g in ipairs(groups) do
+		out = out .. "<div style=\"font-weight:bold;margin:6px 0 2px\">" .. g.title .. "</div>"
+			.. "<table style=\"font-size:93%;margin-bottom:8px\">"
+		for _, r in ipairs(g.rows) do
+			out = out .. "<tr><td style=\"padding:1px 14px 1px 0;color:#666;white-space:nowrap\">"
+				.. r[1] .. "</td><td>" .. r[2] .. "</td></tr>"
+		end
+		out = out .. "</table>"
 	end
-	return out .. "</table>"
+	return out
 end
 
 s = m:section(NamedSection, "usb", "usb", T("USB tethering settings", "USB 共享设置"))
@@ -79,7 +160,7 @@ o.description = T("Creates network.wwan + firewall zone membership and brings it
 o = s:option(Value, "device", T("USB interface", "USB 网卡"))
 o.default = "auto"
 o.rmempty = false
-o.description = T("auto = MHI/QMI module → wwan0 → usb0 → any other USB NIC "
+o.description = T("auto = MHI/QMI module then wwan0 then usb0, finally any other USB NIC "
 	.. "(a USB dongle may show up as eth4, that works too).",
 	"auto = 先找 MHI/QMI 模块 → wwan0 → usb0，再回退到任意 USB 网卡（随身 WiFi 常被识别成 eth4，同样支持）；也可手填网卡名。")
 

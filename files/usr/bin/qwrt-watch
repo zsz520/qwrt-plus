@@ -17,16 +17,15 @@ is_usb_net() {
 }
 
 find_dev() {
-	local cfg d cur
+	local cfg d
 	cfg=$(uci -q get $CONF.usb.device)
 	if [ "$cfg" != "auto" ] && [ -n "$cfg" ]; then
 		[ -d "/sys/class/net/$cfg" ] && { echo "$cfg"; return 0; }
 		return 1
 	fi
-	cur=$(uci -q get network.wwan.device)
-	if [ -n "$cur" ] && [ -d "/sys/class/net/$cur" ] && is_usb_net "$cur"; then
-		echo "$cur"; return 0
-	fi
+	# 以 netifd 实际在用的网卡为准（名字不写死）
+	cfg=$(uci -q get network.wwan.device)
+	[ -n "$cfg" ] && [ -d "/sys/class/net/$cfg" ] && is_usb_net "$cfg" && { echo "$cfg"; return 0; }
 	for d in $AUTO_ORDER; do
 		[ -d "/sys/class/net/$d" ] && is_usb_net "$d" && { echo "$d"; return 0; }
 	done

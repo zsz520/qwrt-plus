@@ -74,7 +74,8 @@ uci commit; /etc/init.d/odhcpd restart
 | 选项 | 默认 | 说明 |
 |---|---|---|
 | `enabled` | 1 | 开 → 建 `wwan` 并拉起；关 → 拆掉并还原 |
-| `device` | `auto` | `auto` 优先 `usb0`（手机共享），否则自动挑**任意 USB 网卡**（随身 WiFi 常被识别成 `eth4`）；判定依据 `/sys/class/net/<dev>/device` 的 realpath 含 `/usb`；也可手填网卡名 |
+| `device` | `auto` | `auto` 自动识别**所有挂在 USB 总线上的网卡**。网卡名由内核按本机网口数量分配（`eth4` / `eth5` / `usb0` / `wwan0` …，**不固定**），判定依据是 `/sys/class/net/<dev>/device` 的 realpath 含 `/usb`，与名字无关；也可手填 |
+| `usb3_prefer` | `1` | 多块 USB 网卡时选 **USB 链路速率最高**的那块（USB 3.0 的 5 Gbps 优先）；只插一块时无影响 |
 | `lan` | `lan` | 下游接口 |
 | `ipv6` | 1 | 是否把手机的 IPv6 `/64` 中继给 LAN |
 | `usb_priority` | 1 | 1 = USB 优先、有线兜底；0 = 有线优先 |

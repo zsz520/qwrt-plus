@@ -17,8 +17,8 @@ CONF="qwrt-plus"
 LOCK=/var/run/qwrt-usb.lock
 STOPPED=/var/run/qwrt-usb.stopped
 
-# 与旧插件一致的网卡探测顺序
-# 优先手机共享；其余 USB 网卡（随身 WiFi 的 eth4 等）由下面的通用扫描兜住
+# 网卡名不写死：随身 WiFi 可能叫 eth4 / eth5 / usb0 / wwan0（取决于本机网口数量），
+# 因此判定依据是 sysfs 里 device 的 realpath 是否含 /usb，名字只用作兜底排序。
 AUTO_ORDER="usb0"
 
 load_cfg() {
@@ -28,6 +28,7 @@ load_cfg() {
 	config_get      lan_if  usb lan          "lan"
 	config_get_bool ipv6    usb ipv6         1
 	config_get_bool usbpri  usb usb_priority 1
+	config_get_bool usb3    usb usb3_prefer  1
 	config_get      m_wan   usb metric_wan   20
 }
 
@@ -40,35 +41,73 @@ is_usb_net() {
 	return 1
 }
 
+# 该网卡所在 USB 设备的协商速率（Kbps：480 / 5000 / 10000 …）
+usb_speed() {
+	local p
+	p=$(dirname "$(readlink -f "/sys/class/net/$1/device" 2>/dev/null)" 2>/dev/null)
+	cat "$p/speed" 2>/dev/null
+}
+
+# 列出所有 USB 网卡（排除桥、无线、隧道等）
+list_usb_nets() {
+	local d
+	for d in $(ls /sys/class/net 2>/dev/null); do
+		case "$d" in
+			lo|br-*|ath*|wifi*|bond*|bonding_masters|dummy*|teql*|ifb*|erspan*|gre*|gretap*|sit*|tunl*|ip6*|soc*)
+				continue ;;
+		esac
+		is_usb_net "$d" && echo "$d"
+	done
+}
+
 # 探测顺序：
-#   1) 手工指定的 device
-#   2) 当前 wwan 正在用、且仍存在的 USB 网卡（插拔时不来回切）
-#   3) 固定优先：MHI/QMI 模块 → wwan0 → usb0
-#   4) 任意 USB 网卡（随身 WiFi 常见 cdc_ether -> eth4）
+#   1) 手工指定的 device（填任何名字都行）
+#   2) usb3_prefer=1：多块 USB 网卡时选链路速率最高的（USB 3.0 口/设备优先）
+#   3) usb3_prefer=0：保持当前在用的 → usb0 → 任意 USB 网卡
 find_dev() {
-	local d cur
+	local d cur best bestsp sp csp
 	if [ "$dev_cfg" != "auto" ] && [ -n "$dev_cfg" ]; then
 		[ -d "/sys/class/net/$dev_cfg" ] && { echo "$dev_cfg"; return 0; }
 		return 1
 	fi
 
 	cur=$(uci -q get network.wwan.device)
+
+	if [ "$usb3" = "1" ]; then
+		for d in $(list_usb_nets); do
+			sp=$(usb_speed "$d")
+			case "$sp" in ''|*[!0-9]*) sp=0 ;; esac
+			if [ -z "$best" ]; then
+				best="$d"; bestsp="$sp"
+			elif [ "$sp" -gt "$bestsp" ]; then
+				best="$d"; bestsp="$sp"
+			fi
+		done
+
+		if [ -n "$best" ] && [ "$bestsp" != "0" ]; then
+			# 同速率时的稳定顺序：当前在用的 → usb0（手机共享）→ 首个扫描到的
+			if [ -n "$cur" ] && [ "$cur" != "$best" ] && [ -d "/sys/class/net/$cur" ] && is_usb_net "$cur"; then
+				csp=$(usb_speed "$cur")
+				case "$csp" in ''|*[!0-9]*) csp=0 ;; esac
+				[ "$csp" = "$bestsp" ] && best="$cur"
+			elif [ "$best" != "usb0" ] && [ -d "/sys/class/net/usb0" ] && is_usb_net usb0; then
+				csp=$(usb_speed usb0)
+				case "$csp" in ''|*[!0-9]*) csp=0 ;; esac
+				[ "$csp" = "$bestsp" ] && best="usb0"
+			fi
+			echo "$best"; return 0
+		fi
+		[ -n "$best" ] && { echo "$best"; return 0; }
+		return 1
+	fi
+
 	if [ -n "$cur" ] && [ -d "/sys/class/net/$cur" ] && is_usb_net "$cur"; then
 		echo "$cur"; return 0
 	fi
-
 	for d in $AUTO_ORDER; do
 		[ -d "/sys/class/net/$d" ] && is_usb_net "$d" && { echo "$d"; return 0; }
 	done
-
-	for d in $(ls /sys/class/net 2>/dev/null); do
-		case "$d" in
-			lo|br-*|ath*|wifi*|bond*|bonding_masters|dummy*|teql*|ifb*|erspan*|gre*|gretap*|sit*|tunl*|ip6*|soc*)
-				continue ;;
-		esac
-		is_usb_net "$d" && { echo "$d"; return 0; }
-	done
-	return 1
+	list_usb_nets | head -1
 }
 
 ra_on() {

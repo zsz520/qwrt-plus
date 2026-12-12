@@ -21,7 +21,7 @@ config ap 'ap'
 	option ip '192.168.1.2'
 	option netmask '255.255.255.0'
 	option failsafe_ip '192.168.9.1'
-	option failsafe_keep '1'
+	option failsafe_keep '0'
 
 config led 'led'
 	option enabled '1'

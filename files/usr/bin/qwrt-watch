@@ -1,0 +1,83 @@
+#!/bin/sh
+# qwrt-watch - USB 网卡 TX 挂死自愈
+# 症状：usb0 链路 up（carrier=1）、能收到 RA，但发包计数长时间不增长，
+#       表现为 udhcpc 一直 discover 却拿不到地址（rndis_host 发送队列死锁）。
+# 处置：unbind/bind 该 USB 端口，强制重新枚举；复位后 netifd 会重新 DHCP。
+CONF=qwrt-plus
+AUTO_ORDER="rmnet_mhi0.1 wwan0.1 wwan0_1 wwan0 usb0"
+STATE=/var/run/qwrt-watch.state
+COOLDOWN=120
+
+find_dev() {
+	local cfg d
+	cfg=$(uci -q get $CONF.usb.device)
+	if [ "$cfg" = "auto" ] || [ -z "$cfg" ]; then
+		for d in $AUTO_ORDER; do
+			[ -d "/sys/class/net/$d" ] && { echo "$d"; return 0; }
+		done
+		return 1
+	fi
+	[ -d "/sys/class/net/$cfg" ] && { echo "$cfg"; return 0; }
+	return 1
+}
+
+usb_port() {
+	# usb0 的 USB 端口号，例如 1-1
+	local d="$1" p
+	p=$(readlink -f "/sys/class/net/$d/device" 2>/dev/null)
+	[ -n "$p" ] || return 1
+	echo "$p" | sed -n 's#.*/\([0-9]\+-[0-9.]\+\)/.*#\1#p' | head -1
+}
+
+reset_port() {
+	local port="$1"
+	[ -n "$port" ] || return 1
+	logger -t qwrt-wd "复位 USB 端口 $port（TX 队列疑似死锁）"
+	echo -n "$port" > /sys/bus/usb/drivers/usb/unbind 2>/dev/null
+	sleep 4
+	echo -n "$port" > /sys/bus/usb/drivers/usb/bind 2>/dev/null
+	sleep 6
+	/etc/init.d/qwrt-usb apply >/dev/null 2>&1
+}
+
+n=0
+last_reset=0
+while true; do
+	sleep 30
+	[ "$(uci -q get $CONF.usb.enabled)" = "1" ] || continue
+	[ -f /var/run/qwrt-usb.stopped ] && continue
+	[ -f /var/run/qwrt-ap.active ] && continue
+
+	dev=$(find_dev) || { n=0; continue; }
+	[ "$(cat /sys/class/net/$dev/carrier 2>/dev/null)" = "1" ] || { n=0; continue; }
+
+	# 已经有 IPv4 就说明正常
+	if ip -4 addr show "$dev" 2>/dev/null | grep -q "inet "; then
+		n=0; continue
+	fi
+
+	t1=$(cat /sys/class/net/$dev/statistics/tx_bytes 2>/dev/null || echo 0)
+	sleep 6
+	t2=$(cat /sys/class/net/$dev/statistics/tx_bytes 2>/dev/null || echo 0)
+
+	if [ "$t1" = "$t2" ] && [ "$t1" != "0" ]; then
+		n=$((n + 1))
+	else
+		n=0
+		continue
+	fi
+
+	now=$(date +%s)
+	if [ $((now - last_reset)) -lt $COOLDOWN ]; then
+		continue
+	fi
+
+	if [ "$n" -ge 2 ]; then
+		port=$(usb_port "$dev")
+		if reset_port "$port"; then
+			last_reset=$(date +%s)
+			echo "$(date +%s) reset $dev port=$port" >> "$STATE"
+			n=0
+		fi
+	fi
+done

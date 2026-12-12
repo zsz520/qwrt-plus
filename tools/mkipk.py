@@ -21,7 +21,7 @@ import gzip
 import time
 
 NAME = "qwrt-plus"
-DEFAULT_VERSION = "2.2.3-1"
+DEFAULT_VERSION = "1.0.0-1"
 ARCH = "all"
 MAINTAINER = "zsz520 <zsz520@users.noreply.github.com>"
 DEPENDS = "luci-base, odhcpd-ipv6only"
@@ -49,6 +49,8 @@ POSTINST = """#!/bin/sh
 	rm -rf /var/run/qwrt-usb.lock
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb enable
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply >/dev/null 2>&1
+	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd enable
+	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd restart
 }
 exit 0
 """

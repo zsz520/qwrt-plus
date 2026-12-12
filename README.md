@@ -155,8 +155,8 @@ uci commit; /etc/init.d/odhcpd restart
 到 [Releases](https://github.com/zsz520/qwrt-plus/releases) 下载 `qwrt-plus_<版本>_all.ipk`：
 
 ```sh
-scp qwrt-plus_2.1.0-1_all.ipk root@192.168.1.1:/tmp/
-ssh root@192.168.1.1 'opkg install /tmp/qwrt-plus_2.1.0-1_all.ipk'
+scp qwrt-plus_1.0.0-1_all.ipk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 'opkg install /tmp/qwrt-plus_1.0.0-1_all.ipk'
 ```
 
 依赖只有 `luci-base` 和 `odhcpd-ipv6only`，OpenWrt/QWRT 默认都有；装完自动 `enable` 并 `apply`。
@@ -187,7 +187,7 @@ ssh root@192.168.1.1 'sh /tmp/qwrt-plus/tools/install.sh'
 ### 5.1 从 `usbwan`（旧名，≤ v1.1.0）
 
 ```sh
-opkg install /tmp/qwrt-plus_2.1.0-1_all.ipk      # 先装新的
+opkg install /tmp/qwrt-plus_1.0.0-1_all.ipk      # 先装新的
 sh /tmp/qwrt-plus/tools/migrate-from-usbwan.sh    # 搬家 + 卸掉旧包
 ```
 
@@ -260,52 +260,18 @@ opkg remove qwrt-plus     # prerm 会先 stop，还原 lan / 防火墙区
 
 ## 变更记录
 
-### v2.2.3
-- **修升级自愈 bug**：`prerm` 原来会 `qwrt-usb stop`（打 `stopped` 标记并删掉 `wwan`），
-  而 `postinst` 的 `apply` 又被残留锁挡住 → 升级后 USB 共享配置没重建、表现为"断网且不自愈"。
-  现在 `prerm` 只 `ifdown`（保留配置、不打标记），`postinst` 先清 `stopped` 与残留锁再 `apply`
-- **修锁泄漏**：锁目录写入 pid，`locked()` 先判断持有进程是否存活（不存在即回收），
-  再加 45 秒兜底；`apply`/`teardown` 用 `trap` 保证异常退出也释放锁
-- `qwrt-ap` 同步同样的锁逻辑
-
-### v2.2.2
-- 修 WiFi 页显示：去掉 `optional = true`，避免 LuCI 把「新的 WiFi 名称 / 密码」折叠进
-  「--- 更多选项 ---」下拉；现在所有字段直接平铺显示
-
-### v2.2.1
-- 修 `qwrt-ap`：
-  - 保底地址改为可配置（`failsafe_ip`，默认 `192.168.9.1`，避开常见上游 `192.168.1.1` 冲突）
-  - 防火墙不再 stop/disable，改为 **lan 区全放通 + 清空 wan 区 network**，避免 iface hotplug 把 fw4 又拉起来
-  - `restore` 只还原 network/dhcp/firewall，**保留 AP 期间对 WiFi 的改动**
-  - `boot` 不再重复 apply（配置已持久化），幂等判断改用 `ap.active` 标记
-  - 换上联口时自动把旧口从 br-lan 摘掉
-  - `preview/status` 显示可读的 `br-lan` 而非 `@device[0]`
-- 修 `qwrt-usb`：`zone_add` 去掉前导空格；`ensure_ipv6` 检测设备变更；陈旧锁自动回收；`status` 增加 wwan 接口状态
-- 修 WiFi 页：2.4G 排在 5G 前；标签显示「开放 / pskX（已设密码）」；提示未勾选不改动
-- 新增 USB 页「当前状态」只读区（设备 / IPv4 / IPv6 / 网关 / 中继开关）
-- 新增 AP 页「将要执行的改动」预览块（直接渲染 `qwrt-ap preview` 输出）
-
-### v2.2.0
-- 菜单结构统一：**系统 → QWRT 增强 → { USB 网络共享, WiFi 快捷设置, 一键 AP 模式 }**
-  （原来 USB/WiFi 在「网络」下、一键 AP 单独在「系统」下）
-
-### v2.1.0
-- 新增 **一键 AP 模式**（挂载在「系统」菜单）：上联口并入 br-lan、管理地址由上级 DHCP 下发、
-  关闭本机 DHCP/RA/NAT、停用 USB 共享；改动前自动备份，60 秒无地址自动补保底地址
-- `qwrt-ap` 提供 `preview / apply / status / restore`，可先预演再执行
-
-### v2.0.0（项目更名 QWRT 增强 · qwrt-plus）
-- 包名/服务名改为 `qwrt-plus` / `qwrt-usb`，配置文件合并为 `/etc/config/qwrt-plus`
-- 新增 **WiFi 快捷设置** 模块：批量改 SSID / 密码、合并同名、开放网络升 WPA2、密码不落地
-- 提供 `tools/migrate-from-usbwan.sh` 一键从 usbwan 迁移
-
-### v1.1.0（原 usbwan）
-- 完全接管 IPv4：自建 `network.wwan`、维护防火墙区、`ifup`
-- `device=auto`，探测顺序与旧插件一致；新增 `ipv6` 开关；关闭时完整还原
-- 热插拔加锁 + `stopped` 标记
-
 ### v1.0.0
-- 首版：IPv6 relay、USB 优先/有线兜底
+- **模块一 USB 网络共享**：自建 `network.wwan(dhcp)` + 维护 `wan` 防火墙区 + `ifup`；
+  `accept_ra=2` + `wwan6(proto none)` + `odhcpd relay` 把手机 IPv6 `/64` 中继给 LAN；
+  USB 优先、有线兜底（netifd metric）
+- **模块二 WiFi 快捷设置**：勾选多个 SSID 批量改名/改密码、2.4G/5G 合并同名、
+  开放网络自动升 WPA2、密码不落地
+- **模块三 一键 AP 模式**：上联口桥进 LAN、管理地址由上级 AC 下发、关本机 DHCP/NAT、
+  60 秒无地址补保底地址（默认 `192.168.9.1`）、可一键 restore
+- **自愈**：`qwrt-wd` 看门狗检测 USB 网卡 TX 队列死锁（carrier=1 但发包计数停滞），
+  自动 unbind/bind 复位端口并重新 DHCP
+- 升级安全：`prerm` 不做 stop，`postinst` 清 `stopped` 标记与残留锁后再 `apply`
+
 
 ## License
 

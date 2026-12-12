@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=qwrt-plus
-PKG_VERSION:=2.2.3
+PKG_VERSION:=1.0.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=zsz520 <zsz520@users.noreply.github.com>
@@ -39,6 +39,10 @@ define Package/qwrt-plus/install
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-usb $(1)/etc/init.d/qwrt-usb
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-ap $(1)/etc/init.d/qwrt-ap
+	$(INSTALL_BIN) ./files/etc/init.d/qwrt-wd $(1)/etc/init.d/qwrt-wd
+
+	$(INSTALL_DIR) $(1)/usr/bin
+	$(INSTALL_BIN) ./files/usr/bin/qwrt-watch $(1)/usr/bin/qwrt-watch
 
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/99-qwrt-usb $(1)/etc/hotplug.d/iface/99-qwrt-usb
@@ -65,6 +69,8 @@ define Package/qwrt-plus/postinst
 	rm -rf /var/run/qwrt-usb.lock
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb enable
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply
+	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd enable
+	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd restart
 }
 exit 0
 endef

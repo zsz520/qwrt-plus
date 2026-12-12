@@ -46,6 +46,15 @@ local up       = (cfg_up ~= "" and cfg_up) or auto_up
 local up_v6, up_dev = false, ""
 if up ~= "" then up_v6, up_dev = has_v6(up) end
 
+-- USB 共享是否正在做 IPv6 中继：它优先，本模块会主动让位（避免两个 master 打架）
+local usb_on    = (uci:get("qwrt-plus", "usb", "enabled") == "1")
+local usb_v6    = (uci:get("qwrt-plus", "usb", "ipv6") == "1")
+local wwan6_dev = sh("uci -q get network.wwan6.device")
+local usb_relay = usb_on and usb_v6
+	and (sh("uci -q get dhcp.wwan6.master") == "1")
+	and wwan6_dev ~= ""
+	and (sh("test -e /sys/class/net/" .. wwan6_dev .. " && echo 1") == "1")
+
 local mark     = (sh("test -f /etc/qwrt-plus/v6.active && echo 1") == "1")
 local odhcpd   = (sh("/etc/init.d/odhcpd enabled >/dev/null 2>&1 && echo 1") == "1")
 local dn_ra    = sh("uci -q get dhcp." .. downlink .. ".ra")
@@ -84,6 +93,9 @@ live.cfgvalue = function()
 			or pill(T("(none detected)", "（未检测到）"), "bad") },
 		{ T("Upstream device", "上游网卡"), esc(up_dev ~= "" and up_dev or "-") },
 		{ T("Downstream", "下游接口"), esc(downlink) },
+		{ T("USB tethering relay", "USB 共享中继"), usb_relay
+			and pill(T("active — this module steps aside", "进行中 — 本模块让位"), "warn")
+			or pill(T("not active", "未启用"), "muted") },
 
 		{ group = T("odhcpd", "odhcpd 配置") },
 		{ T("Downstream RA", "下游 RA"), pill(esc(dn_ra ~= "" and dn_ra or "-"),
@@ -117,9 +129,15 @@ local o
 o = s:option(Flag, "enabled", T("Enable IPv6 relay", "启用 IPv6 中继"))
 o.default = 0
 o.rmempty = false
-o.description = T("Saving with this on writes the odhcpd relay config and restarts odhcpd; "
-	.. "saving with it off restores whatever was there before.",
-	"勾选保存 = 写入 odhcpd 中继配置并重启 odhcpd；取消勾选保存 = 还原成启用前的样子。")
+o.description = usb_relay
+	and T("USB tethering is relaying IPv6 right now, and it takes priority — saving with this "
+		.. "on will turn it back off automatically. Unplug the USB device (or turn off IPv6 in "
+		.. "USB tethering) first if you want this module to take over.",
+		"USB 共享此刻正在做 IPv6 中继，它优先 —— 就算勾上保存，这里也会被自动关掉。"
+		.. "想用本模块接管，请先拔掉 USB 设备，或在「USB 网络共享」里关掉 IPv6。")
+	or T("Saving with this on writes the odhcpd relay config and restarts odhcpd; "
+		.. "saving with it off restores whatever was there before.",
+		"勾选保存 = 写入 odhcpd 中继配置并重启 odhcpd；取消勾选保存 = 还原成启用前的样子。")
 
 o = s:option(ListValue, "uplink", T("Upstream interface", "上游接口"))
 o:value("", T("auto detect (recommended)", "自动检测（推荐）"))

@@ -193,6 +193,14 @@ ensure_ipv4() {
 # ---------- IPv6：RA + relay ----------
 ensure_ipv6() {
 	local ch=0
+	# USB 共享优先：如果通用的 IPv6 中继模块正开着，先让它让位（还原 + 关开关），
+	# 否则两边都会往 dhcp 里挂 master，LAN 侧收到两份 RA
+	if [ "$(uci -q get qwrt-plus.v6.enabled)" = "1" ] && [ -x /etc/init.d/qwrt-v6relay ]; then
+		/etc/init.d/qwrt-v6relay stop >/dev/null 2>&1
+		uci set qwrt-plus.v6.enabled=0
+		uci commit qwrt-plus
+		logger -t qwrt-usb "USB 共享接管 IPv6 中继，已关闭「IPv6 中继」模块"
+	fi
 	if [ "$(uci -q get network.wwan6)" != "interface" ] || [ "$(uci -q get network.wwan6.device)" != "$DEV" ]; then
 		uci set network.wwan6=interface
 		uci set network.wwan6.device="$DEV"

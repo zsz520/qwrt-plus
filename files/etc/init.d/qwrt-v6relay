@@ -101,6 +101,18 @@ set_back() {
 	fi
 }
 
+# USB 共享是不是正在做 IPv6 中继？
+# 是的话本模块必须让位：两个 master 会同时向上游要 RA，LAN 侧收到两份前缀
+usb_relay_active() {
+	[ "$(uci -q get "$CONF.usb.enabled")" = "1" ] || return 1
+	[ "$(uci -q get "$CONF.usb.ipv6")" = "1" ] || return 1
+	[ "$(uci -q get dhcp.wwan6.master)" = "1" ] || return 1
+	local d
+	d=$(uci -q get network.wwan6.device)
+	[ -n "$d" ] && [ -e "/sys/class/net/$d" ] || return 1
+	return 0
+}
+
 # 记下原始值，只在第一次启用时记；关闭时按它还原
 save_orig() {
 	local up="$1" o v
@@ -124,6 +136,7 @@ preview() {
 	[ -n "$up" ] || up=$(detect_uplink)
 	[ -n "$up" ] || up="（自动检测：当前没有接口拿到公网 IPv6）"
 	echo "上游: $up   下游: $downlink   AAAA 过滤: $([ "$aaaa" = "1" ] && echo 开 || echo 关)"
+	usb_relay_active && echo "注意：USB 共享正在做 IPv6 中继，保存后本模块会自动关闭（USB 优先）"
 	echo "--- 将要执行的改动（不执行）---"
 	echo "1) dhcp.$up: master=1, ignore=1, ra/dhcpv6/ndp=relay"
 	echo "2) dhcp.$downlink: ra/dhcpv6/ndp=relay（去掉 ra_management / ra_slaac）"
@@ -138,6 +151,15 @@ apply() {
 
 	if [ "$enabled" != "1" ]; then
 		restore
+		return 0
+	fi
+
+	# USB 共享优先：它开了 IPv6 中继就让位，并把开关真正关掉，不留"开着但不生效"
+	if usb_relay_active; then
+		restore
+		uci set "$CONF.v6.enabled=0"
+		uci commit "$CONF"
+		logger -t qwrt-v6 "USB 共享已在做 IPv6 中继，本模块自动关闭（避免两个 master 打架）"
 		return 0
 	fi
 
@@ -250,6 +272,7 @@ status() {
 	cur=$(uci -q get 'dhcp.@dnsmasq[0].filter_aaaa')
 	printf 'AAAA 过滤: %s\n' "$([ "$cur" = "1" ] && echo '开（不解析 AAAA）' || echo '关')"
 	printf 'odhcpd: %s\n' "$(/etc/init.d/odhcpd enabled 2>/dev/null && echo enabled || echo disabled)"
+	printf 'USB 共享中继: %s\n' "$(usb_relay_active && echo '进行中（本模块让位）' || echo '未启用')"
 	local om; om=$(other_master "${up:-none}")
 	[ -n "$om" ] && printf '其它 master: %s（可能是 USB 共享）\n' "$om"
 	return 0

@@ -1,24 +1,9 @@
 local m, s
 
--- 按 LuCI 当前语言选择显示语言，无需额外 .lmo 翻译文件
-local lang = (luci.i18n.context and luci.i18n.context.lang) or "en"
-local zh = lang:match("^zh") ~= nil
-local function T(en, cn)
-	return zh and cn or en
-end
+local ui = require "luci.model.cbi.qwrt.ui"
+local T, esc, sh, card, pill = ui.T, ui.esc, ui.sh, ui.card, ui.pill
 
-local function sh(cmd)
-	local f = io.popen(cmd .. " 2>/dev/null")
-	local r = f and f:read("*a") or ""
-	if f then f:close() end
-	return (r:gsub("%s+$", ""))
-end
-
-local function esc(x)
-	return (tostring(x or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
-end
-
--- 与 qwrt-usb 的探测保持一致：usb0 优先，其次任意 USB 网卡（如 cdc_ether 的 eth4）
+-- 与 qwrt-usb 的探测保持一致：usb0 优先，其次任意 USB 网卡（名字不写死）
 local dev = sh("for d in usb0; do "
 	.. "[ -d /sys/class/net/$d ] && { echo $d; exit 0; }; done; "
 	.. "for d in /sys/class/net/*; do n=${d##*/}; "
@@ -36,15 +21,15 @@ if dev ~= "" then
 		.. "echo \"vid=$(cat $pdev/idVendor 2>/dev/null)\"; "
 		.. "echo \"pid=$(cat $pdev/idProduct 2>/dev/null)\"; "
 		.. "echo \"serial=$(cat $pdev/serial 2>/dev/null)\"; "
-		.. "echo \"usbrev=$(cat $pdev/version 2>/dev/null)\"; "
+		.. "echo \"usbrev=$(cat $pdev/version 2>/dev/null | tr -d ' ')\"; "
+		.. "echo \"port=$(echo $idev | sed -n 's#.*/\\([0-9]\\+-[0-9.]*\\)/[0-9]*-[0-9.]*:[0-9.]*$#\\1#p')\"; "
 		.. "echo \"mac=$(cat /sys/class/net/$d/address 2>/dev/null)\"; "
 		.. "echo \"mtu=$(cat /sys/class/net/$d/mtu 2>/dev/null)\"; "
 		.. "echo \"carrier=$(cat /sys/class/net/$d/carrier 2>/dev/null)\"; "
-		.. "echo \"speed=$(cat /sys/class/net/$d/speed 2>/dev/null)\"; "
+		.. "echo \"state=$(cat /sys/class/net/$d/operstate 2>/dev/null)\"; "
 		.. "echo \"usbspeed=$(cat $pdev/speed 2>/dev/null)\"; "
 		.. "echo \"usb3port=$(for r in /sys/bus/usb/devices/usb*; do s=$(cat $r/speed 2>/dev/null); "
 		.. "case $s in 5000|10000|20000) echo 1; exit 0;; esac; done)\"; "
-		.. "echo \"state=$(cat /sys/class/net/$d/operstate 2>/dev/null)\"; "
 		.. "echo \"v4=$(ip -4 addr show $d 2>/dev/null | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1)\"; "
 		.. "echo \"gw4=$(ip route show default 2>/dev/null | grep -m1 ' dev $d ' | sed 's/.*via \\([0-9.]*\\).*/\\1/')\"; "
 		.. "echo \"v6=$(ip -6 addr show $d 2>/dev/null | grep -m1 'scope global' | sed 's/.*inet6 //;s/ .*//')\"; "
@@ -83,14 +68,17 @@ local live = st:option(DummyValue, "_live", "")
 live.rawhtml = true
 live.cfgvalue = function()
 	if dev == "" then
-		return T("<span style=\"color:#c00\">No USB interface detected "
-			.. "(plug in a phone or USB dongle)</span>",
-			"<span style=\"color:#c00\">未检测到 USB 网卡（请插手机或随身 WiFi）</span>")
+		return "<div style=\"padding:10px 12px;border-radius:6px;background:rgba(200,0,0,.10)\">"
+			.. T("No USB interface detected — plug in a phone or a USB dongle.",
+				"未检测到 USB 网卡 —— 请插上手机或随身 WiFi。")
+			.. "</div>"
 	end
 
 	local up = tonumber(info.uptime or "")
 	local uptime_s = up and string.format("%d %s %d %s",
 		math.floor(up / 3600), T("h", "时"), math.floor((up % 3600) / 60), T("m", "分")) or "-"
+
+	-- USB 链路速率
 	local us = tonumber(info.usbspeed or "")
 	local usb_rate_s = "-"
 	if us and us > 0 then
@@ -104,13 +92,13 @@ live.cfgvalue = function()
 		end
 		usb_rate_s = val .. " · " .. gen
 
-		-- 仅当「设备本身支持 USB 3.x」却只跑到 480 Mbps 时才提示，避免误导
+		-- 仅当「设备本身支持 USB 3.x」却只跑到 480 Mbps 时才提示
 		local uver = tonumber(info.usbrev or "")
 		if uver and uver >= 3.0 and us < 5000 then
 			local hint
 			if info.usb3port == "1" then
-				hint = T("(USB 3.x device, but linked at 480 Mbps — use a USB 3.0 port and a USB 3.0 cable)",
-					"（设备支持 USB 3.x，当前只跑 480 Mbps：插到 USB 3.0 口并换 USB 3.0 线可提速）")
+				hint = T("(USB 3.x device at 480 Mbps — use a USB 3.0 port and cable)",
+					"（设备支持 USB 3.x，当前只跑 480 Mbps：插 USB 3.0 口并换线可提速）")
 			else
 				hint = T("(USB 3.x device, but this board has no USB 3.0 port)",
 					"（设备支持 USB 3.x，但本机没有 USB 3.0 口）")
@@ -119,67 +107,41 @@ live.cfgvalue = function()
 		end
 	end
 
-	local groups = {
-		{
-			title = T("USB device", "USB 设备"),
-			rows = {
-				{ T("Interface", "网卡"), esc(dev) },
-				{ T("Driver", "驱动"), esc(info.drv ~= "" and info.drv or "-") },
-				{ T("Model", "型号"), esc(info.prod ~= "" and info.prod or "-") },
-				{ T("Vendor", "厂商"), esc(info.vend ~= "" and info.vend or "-") },
-				{ "VID:PID", esc(pair(info.vid, info.pid)) },
-				{ T("Serial", "序列号"), esc(info.serial ~= "" and info.serial or "-") },
-				{ T("USB ver.", "USB 版本"), esc(info.usbrev ~= "" and info.usbrev or "-") },
-				{ T("Link speed", "链路速率"), usb_rate_s },
-				{ T("MAC", "MAC"), esc(info.mac ~= "" and info.mac or "-") },
-				{ T("Link", "链路"), ((info.carrier == "1")
-					and T("<span style=\"color:#0a0\">up</span>", "<span style=\"color:#0a0\">已连通</span>")
-					or T("<span style=\"color:#c00\">down</span>", "<span style=\"color:#c00\">未连通</span>"))
-					.. " <span style=\"opacity:.55\">(" .. esc(info.state ~= "" and info.state or "-") .. ")</span>" },
-				{ "MTU", esc(info.mtu ~= "" and info.mtu or "-") },
-				{ T("Selection", "选择方式"), (info.mode == "auto")
-					and T("auto (detected)", "自动探测") or T("manual", "手动指定") },
-			},
-		},
-		{
-			title = T("Network", "网络状态"),
-			rows = {
-				{ T("IPv4", "IPv4"), esc(info.v4 ~= "" and info.v4 or T("(waiting for DHCP)", "（等待 DHCP）")) },
-				{ T("IPv4 gw", "IPv4 网关"), esc(info.gw4 ~= "" and info.gw4 or "-") },
-				{ T("IPv6", "IPv6"), esc(info.v6 ~= "" and info.v6 or T("(none)", "（无）")) },
-				{ T("IPv6 gw", "IPv6 网关"), esc(info.gw6 ~= "" and info.gw6 or "-") },
-				{ "wwan", (info.wwan == "up")
-					and T("<span style=\"color:#0a0\">up</span>", "<span style=\"color:#0a0\">已上线</span>")
-					or T("<span style=\"color:#c00\">down</span>", "<span style=\"color:#c00\">未上线</span>") },
-				{ T("Uptime", "运行时长"), esc(uptime_s) },
-				{ T("Route metric", "路由 metric"), esc(info.metric ~= "" and info.metric or "-") },
-				{ T("IPv6 relay", "IPv6 中继"), (info.ra == "relay") and T("on", "已开启") or T("off", "关闭") },
-				{ T("Firewall zone", "防火墙 wan 区"), esc(info.zone ~= "" and info.zone or "-") },
-				{ T("AP mode", "AP 模式"), (info.ap == "on") and T("on", "已开启") or T("off", "关闭") },
-			},
-		},
-	}
+	local link_ok = (info.carrier == "1")
+	local dev_card = card(T("USB device", "USB 设备"), {
+		{ T("Interface", "网卡"), esc(dev) },
+		{ T("Driver", "驱动"), esc(info.drv ~= "" and info.drv or "-") },
+		{ T("Model", "型号"), esc(info.prod ~= "" and info.prod or "-") },
+		{ T("Vendor", "厂商"), esc(info.vend ~= "" and info.vend or "-") },
+		{ "VID:PID", esc(pair(info.vid, info.pid)) },
+		{ T("Serial", "序列号"), esc(info.serial ~= "" and info.serial or "-") },
+		{ T("USB port", "USB 端口"), esc(info.port ~= "" and info.port or "-") },
+		{ T("USB spec", "USB 规格"), esc(info.usbrev ~= "" and info.usbrev or "-") },
+		{ T("Link speed", "链路速率"), usb_rate_s },
+		{ T("MAC", "MAC"), esc(info.mac ~= "" and info.mac or "-") },
+		{ "MTU", esc(info.mtu ~= "" and info.mtu or "-") },
+		{ T("Selection", "选择方式"), (info.mode == "auto")
+			and T("auto (detected)", "自动探测") or T("manual", "手动指定") },
+	}, pill((link_ok and T("link up", "已连通") or T("no link", "未连通"))
+		.. " · " .. esc(info.state ~= "" and info.state or "-"), link_ok and "ok" or "bad"))
 
-	local function row(k, v)
-		return "<div style=\"display:flex;gap:10px;padding:1px 0;line-height:1.6\">"
-			.. "<span style=\"flex:0 0 104px;opacity:.6;white-space:nowrap\">" .. k .. "</span>"
-			.. "<span style=\"flex:1 1 auto;min-width:0;word-break:break-all\">" .. v .. "</span></div>"
-	end
+	local net_card = card(T("Network", "网络状态"), {
+		{ T("IPv4", "IPv4"), esc(info.v4 ~= "" and info.v4 or T("(waiting for DHCP)", "（等待 DHCP）")) },
+		{ T("IPv4 gw", "IPv4 网关"), esc(info.gw4 ~= "" and info.gw4 or "-") },
+		{ T("IPv6", "IPv6"), esc(info.v6 ~= "" and info.v6 or T("(none)", "（无）")) },
+		{ T("IPv6 gw", "IPv6 网关"), esc(info.gw6 ~= "" and info.gw6 or "-") },
+		{ T("Uptime", "运行时长"), esc(uptime_s) },
+		{ T("Route metric", "路由 metric"), esc(info.metric ~= "" and info.metric or "-") },
+		{ T("IPv6 relay", "IPv6 中继"), (info.ra == "relay") and T("on", "已开启") or T("off", "关闭") },
+		{ T("Firewall zone", "防火墙 wan 区"), esc(info.zone ~= "" and info.zone or "-") },
+		{ T("AP mode", "AP 模式"), (info.ap == "on") and T("on", "已开启") or T("off", "关闭") },
+	}, pill((info.wwan == "up") and T("wwan up", "wwan 已上线") or T("wwan down", "wwan 未上线"),
+		(info.wwan == "up") and "ok" or "bad"))
 
-	local out = ""
-	for _, g in ipairs(groups) do
-		local body = ""
-		for _, r in ipairs(g.rows) do body = body .. row(r[1], r[2]) end
-		out = out .. "<div style=\"margin:0 0 12px\">"
-			.. "<div style=\"font-weight:600;font-size:94%;opacity:.8;margin:0 0 4px;"
-			.. "padding-bottom:3px;border-bottom:1px solid rgba(128,128,128,.28)\">" .. g.title .. "</div>"
-			.. "<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr));"
-			.. "column-gap:28px\">" .. body .. "</div></div>"
-	end
-	return out
+	return dev_card .. net_card
 end
 
-s = m:section(NamedSection, "usb", "usb", T("USB tethering settings", "USB 共享设置"))
+s = m:section(NamedSection, "usb", "usb", T("Settings", "设置"))
 s.anonymous = true
 s.addremove = false
 
@@ -201,13 +163,13 @@ o.description = T("auto = detect any NIC that sits on the USB bus. The name is a
 	"auto = 自动识别所有挂在 USB 总线上的网卡。名字由内核按本机网口数量分配"
 	.. "（可能是 eth4 / eth5 / usb0 / wwan0，不固定），插件不依赖名字；也可手填网卡名。")
 
-o = s:option(Flag, "usb3_prefer", T("Prefer the fastest USB link", "优先最快的 USB 链路"))
+o = s:option(Flag, "usb3_prefer", T("Prefer USB 3.0 (fastest link)", "USB 3.0 优先（选最快链路）"))
 o.default = 1
 o.rmempty = false
 o.description = T("With several USB NICs plugged in (phone + dongle), pick the one whose USB link "
-	.. "speed is highest (e.g. a 5 Gbps USB 3.0 port). A single NIC is unaffected.",
+	.. "speed is highest — e.g. a 5 Gbps USB 3.0 port wins over 480 Mbps. A single NIC is unaffected.",
 	"同时插了多块 USB 网卡（手机 + 随身 WiFi）时，选 USB 链路速率最高的那块"
-	.. "（例如 USB 3.0 的 5 Gbps）；只插一块时无任何影响。")
+	.. "（USB 3.0 的 5 Gbps 优先于 480 Mbps）；只插一块时无任何影响。")
 
 o = s:option(Value, "lan", T("LAN interface", "LAN 接口"))
 o.default = "lan"

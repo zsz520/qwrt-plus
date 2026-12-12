@@ -1,10 +1,7 @@
 local m, s
 
-local lang = (luci.i18n.context and luci.i18n.context.lang) or "en"
-local zh = lang:match("^zh") ~= nil
-local function T(en, cn)
-	return zh and cn or en
-end
+local ui = require "luci.model.cbi.qwrt.ui"
+local T, esc, sh, card, pill = ui.T, ui.esc, ui.sh, ui.card, ui.pill
 
 local uci = require "luci.model.uci".cursor()
 
@@ -62,6 +59,34 @@ m = Map("qwrt-plus",
 	  "勾选要修改的 SSID，填新的名称和/或密码即可批量生效。"
 		.. "勾上「合并为同一名称」可把勾选项统一成同一个 WiFi 名（2.4G/5G 合一）。"))
 
+local st = m:section(NamedSection, "wifi", "wifi", T("Overview", "无线概况"))
+st.anonymous = true
+st.addremove = false
+
+local ov = st:option(DummyValue, "_ov", "")
+ov.rawhtml = true
+ov.cfgvalue = function()
+	if #list == 0 then
+		return ui.note(T("No SSID in AP mode was found in /etc/config/wireless.",
+			"/etc/config/wireless 里没有 AP 模式的 SSID。"))
+	end
+
+	local rows, secured = {}, 0
+	for _, it in ipairs(list) do
+		local open = (it.enc == "none" or it.enc == "")
+		if not open then secured = secured + 1 end
+		rows[#rows + 1] = {
+			band_of(it.dev) .. " · " .. it.name,
+			esc(it.ssid ~= "" and it.ssid or T("(no SSID)", "（未命名）")) .. " "
+				.. (open and pill(T("open", "开放"), "bad") or pill(esc(it.enc), "ok"))
+				.. (it.off and (" " .. pill(T("disabled", "已停用"), "muted")) or ""),
+		}
+	end
+
+	return card(T("Current SSIDs", "当前 SSID"), rows,
+		pill(string.format(T("%d SSID · %d secured", "%d 个 SSID · %d 个加密"), #list, secured), "muted"))
+end
+
 s = m:section(TypedSection, "wifi", T("Pick SSIDs", "选择 SSID"),
 	T("Nothing is changed for unticked SSIDs.",
 	  "没勾选的 SSID 不会被改动。"))
@@ -69,12 +94,11 @@ s.anonymous = true
 s.addremove = false
 
 for _, it in ipairs(list) do
-	local enc = (it.enc == "none" or it.enc == "")
-		and T("open", "开放")
-		or (it.enc:match("^psk") and it.enc .. T(" (secured)", "（已设密码）") or it.enc)
+	local open = (it.enc == "none" or it.enc == "")
 	local label = string.format("%s　·　%s · %s%s",
 		(it.ssid ~= "") and it.ssid or T("(no SSID)", "（未命名）"),
-		band_of(it.dev), enc,
+		band_of(it.dev),
+		open and T("open", "开放") or (it.enc:match("^psk") and it.enc .. T(" (secured)", "（已设密码）") or it.enc),
 		it.off and T(" · disabled", " · 已停用") or "")
 
 	local o = s:option(Flag, "sel_" .. it.name, label)

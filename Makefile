@@ -57,6 +57,7 @@ define Package/qwrt-plus/install
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/controller/qwrt.lua $(1)/usr/lib/lua/luci/controller/qwrt.lua
 
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/model/cbi/qwrt
+	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/ui.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/ui.lua
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/usb.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/usb.lua
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/ap.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/ap.lua

@@ -1,19 +1,9 @@
 local m, s
 
-local lang = (luci.i18n.context and luci.i18n.context.lang) or "en"
-local zh = lang:match("^zh") ~= nil
-local function T(en, cn)
-	return zh and cn or en
-end
+local ui = require "luci.model.cbi.qwrt.ui"
+local T, esc, sh, card, pill = ui.T, ui.esc, ui.sh, ui.card, ui.pill
 
 local uci = require "luci.model.uci".cursor()
-
-local function sh(cmd)
-	local f = io.popen(cmd .. " 2>/dev/null")
-	local r = f and f:read("*a") or ""
-	if f then f:close() end
-	return (r:gsub("%s+$", ""))
-end
 
 -- 以下都在页面渲染时取一次，只读
 local is_ap   = sh("test -f /etc/qwrt-plus/ap.active && echo 1") == "1"
@@ -23,6 +13,8 @@ local addr    = sh("ip -4 addr show br-lan | sed -n 's/.*inet \\([0-9.]*\\/[0-9]
 local dhcp_on = sh("uci -q get dhcp.lan.ignore") ~= "1"
 local odhcpd  = sh("/etc/init.d/odhcpd enabled >/dev/null 2>&1 && echo on") == "on"
 local backup  = sh("cat /etc/qwrt-plus/ap-backup/timestamp 2>/dev/null")
+local mgmt    = uci:get("qwrt-plus", "ap", "mgmt") or "dhcp"
+local fsip    = uci:get("qwrt-plus", "ap", "failsafe_ip") or "192.168.9.1"
 
 m = Map("qwrt-plus",
 	T("One-click AP mode", "一键 AP 模式"),
@@ -36,31 +28,20 @@ local st = m:section(NamedSection, "ap", "ap", T("Status", "当前状态"))
 st.anonymous = true
 st.addremove = false
 
-local mode = st:option(DummyValue, "_mode", "")
-mode.rawhtml = true
-mode.cfgvalue = function()
-	return is_ap
-		and T("<b style=\"color:#c00\">AP (access point)</b>", "<b style=\"color:#c00\">AP（接入点）</b>")
-		or T("<b>Router</b>", "<b>路由</b>")
-end
-
-local rows = st:option(DummyValue, "_rows", "")
-rows.rawhtml = true
-rows.cfgvalue = function()
-	local t = {
-		{ T("br-lan address", "br-lan 地址"), (addr ~= "" and addr) or T("(none)", "（无）") },
-		{ T("Uplink", "上联口"), string.format("%s %s", uplink,
-			carrier and T("· link up", "· 已连通") or T("· <span style=\"color:#c00\">no link</span>", "· <span style=\"color:#c00\">未连通</span>")) },
+local live = st:option(DummyValue, "_live", "")
+live.rawhtml = true
+live.cfgvalue = function()
+	return card(T("Running mode", "运行模式"), {
+		{ T("br-lan address", "br-lan 地址"), esc(addr ~= "" and addr or T("(none)", "（无）")) },
+		{ T("Uplink", "上联口"), esc(uplink) .. " "
+			.. pill(carrier and T("link up", "已连通") or T("no link", "未连通"), carrier and "ok" or "bad") },
+		{ T("Management", "管理地址"), (mgmt == "static")
+			and T("static", "静态") or T("DHCP from upstream", "由上级 DHCP 下发") },
+		{ T("Fallback", "保底地址"), esc(fsip) },
 		{ T("Local DHCP", "本机 DHCP"), dhcp_on and T("on", "开启") or T("off (AP mode)", "关闭（AP 模式）") },
 		{ T("odhcpd", "odhcpd"), odhcpd and T("running", "运行中") or T("disabled", "已停用") },
-		{ T("Backup", "备份"), (backup ~= "" and backup) or T("none", "无") },
-	}
-	local out = "<table style=\"font-size:95%\">"
-	for _, r in ipairs(t) do
-		out = out .. "<tr><td style=\"padding-right:12px;color:#666\">" .. r[1]
-			.. "</td><td>" .. r[2] .. "</td></tr>"
-	end
-	return out .. "</table>"
+		{ T("Backup", "备份"), esc(backup ~= "" and backup or T("none", "无")) },
+	}, pill(is_ap and T("AP mode", "AP 模式") or T("Router", "路由模式"), is_ap and "warn" or "ok"))
 end
 
 s = m:section(NamedSection, "ap", "ap", T("Settings", "设置"))
@@ -123,9 +104,7 @@ pv.addremove = false
 local prev = pv:option(DummyValue, "_preview", "")
 prev.rawhtml = true
 prev.cfgvalue = function()
-	local txt = sh("/etc/init.d/qwrt-ap preview")
-	return "<pre style=\"white-space:pre-wrap;font-size:90%;line-height:1.5\">"
-		.. txt:gsub("&", "&amp;"):gsub("<", "&lt;") .. "</pre>"
+	return ui.pre(sh("/etc/init.d/qwrt-ap preview"))
 end
 
 m.on_after_commit = function()

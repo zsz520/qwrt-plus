@@ -21,7 +21,7 @@ import gzip
 import time
 
 NAME = "qwrt-plus"
-DEFAULT_VERSION = "2.2.2-1"
+DEFAULT_VERSION = "2.2.3-1"
 ARCH = "all"
 MAINTAINER = "zsz520 <zsz520@users.noreply.github.com>"
 DEPENDS = "luci-base, odhcpd-ipv6only"
@@ -44,6 +44,9 @@ EPOCH = 1765000000
 
 POSTINST = """#!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] || {
+	# 升级安装后必须能自愈：清掉上一版 prerm 可能留下的 stopped 标记与残留锁
+	rm -f /var/run/qwrt-usb.stopped
+	rm -rf /var/run/qwrt-usb.lock
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb enable
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply >/dev/null 2>&1
 }
@@ -51,7 +54,12 @@ exit 0
 """
 
 PRERM = """#!/bin/sh
-[ -n "${IPKG_INSTROOT}" ] || [ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb stop >/dev/null 2>&1
+# 升级场景不要 stop（会打 stopped 标记并删掉 wwan，postinst 又会被锁挡住）
+# 只把接口放下，配置保留，postinst 的 apply 会重新拉起
+[ -n "${IPKG_INSTROOT}" ] || {
+	ifdown wwan  >/dev/null 2>&1
+	ifdown wwan6 >/dev/null 2>&1
+}
 exit 0
 """
 

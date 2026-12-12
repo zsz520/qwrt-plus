@@ -260,6 +260,14 @@ opkg remove qwrt-plus     # prerm 会先 stop，还原 lan / 防火墙区
 
 ## 变更记录
 
+### v2.2.3
+- **修升级自愈 bug**：`prerm` 原来会 `qwrt-usb stop`（打 `stopped` 标记并删掉 `wwan`），
+  而 `postinst` 的 `apply` 又被残留锁挡住 → 升级后 USB 共享配置没重建、表现为"断网且不自愈"。
+  现在 `prerm` 只 `ifdown`（保留配置、不打标记），`postinst` 先清 `stopped` 与残留锁再 `apply`
+- **修锁泄漏**：锁目录写入 pid，`locked()` 先判断持有进程是否存活（不存在即回收），
+  再加 45 秒兜底；`apply`/`teardown` 用 `trap` 保证异常退出也释放锁
+- `qwrt-ap` 同步同样的锁逻辑
+
 ### v2.2.2
 - 修 WiFi 页显示：去掉 `optional = true`，避免 LuCI 把「新的 WiFi 名称 / 密码」折叠进
   「--- 更多选项 ---」下拉；现在所有字段直接平铺显示

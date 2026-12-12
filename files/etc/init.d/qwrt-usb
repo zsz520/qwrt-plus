@@ -195,19 +195,34 @@ teardown_body() {
 	return 0
 }
 
+_take_lock() {
+	mkdir "$LOCK" 2>/dev/null && {
+		echo $$ > "$LOCK/pid" 2>/dev/null
+		date +%s > "$LOCK/ts" 2>/dev/null
+		return 0
+	}
+	return 1
+}
+
 locked() {
-	mkdir "$LOCK" 2>/dev/null && { date +%s > "$LOCK/ts" 2>/dev/null; return 0; }
-	local ts
+	_take_lock && return 0
+	# 持有者进程已不存在 → 直接回收（防泄漏锁）
+	local pid ts
+	pid=$(cat "$LOCK/pid" 2>/dev/null)
+	if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+		rm -rf "$LOCK"; _take_lock && return 0
+	fi
+	# 兜底：超过 45 秒视为陈旧
 	ts=$(cat "$LOCK/ts" 2>/dev/null || echo 0)
-	if [ "$ts" -gt 0 ] && [ $(( $(date +%s) - ts )) -gt 120 ]; then
-		rm -rf "$LOCK"
-		mkdir "$LOCK" 2>/dev/null && { date +%s > "$LOCK/ts" 2>/dev/null; return 0; }
+	if [ "$ts" -gt 0 ] && [ $(( $(date +%s) - ts )) -gt 45 ]; then
+		rm -rf "$LOCK"; _take_lock && return 0
 	fi
 	return 1
 }
 
 apply() {
 	locked || { logger -t qwrt-usb "忙，跳过本次 apply"; return 0; }
+	trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM HUP
 	load_cfg
 	if [ "$enabled" = "1" ]; then
 		rm -f "$STOPPED"
@@ -217,14 +232,17 @@ apply() {
 		touch "$STOPPED"
 	fi
 	rmdir "$LOCK" 2>/dev/null
+	trap - EXIT INT TERM HUP
 	return 0
 }
 
 teardown() {
 	locked || { logger -t qwrt-usb "忙，跳过本次拆除"; return 0; }
+	trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM HUP
 	teardown_body
 	touch "$STOPPED"
 	rmdir "$LOCK" 2>/dev/null
+	trap - EXIT INT TERM HUP
 	return 0
 }
 

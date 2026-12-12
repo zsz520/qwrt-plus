@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=qwrt-plus
-PKG_VERSION:=2.2.2
+PKG_VERSION:=2.2.3
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=zsz520 <zsz520@users.noreply.github.com>
@@ -61,6 +61,8 @@ endef
 define Package/qwrt-plus/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
+	rm -f /var/run/qwrt-usb.stopped
+	rm -rf /var/run/qwrt-usb.lock
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb enable
 	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply
 }
@@ -69,7 +71,11 @@ endef
 
 define Package/qwrt-plus/prerm
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || [ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb stop
+# 升级时不要 stop，否则 stopped 标记会让 postinst 无法自愈
+[ -n "$${IPKG_INSTROOT}" ] || {
+	ifdown wwan  >/dev/null 2>&1
+	ifdown wwan6 >/dev/null 2>&1
+}
 exit 0
 endef
 

@@ -92,13 +92,25 @@ backup() {
 	logger -t qwrt-ap "已备份 network/dhcp/firewall 到 $BK"
 }
 
+_take_lock() {
+	mkdir "$LOCK" 2>/dev/null && {
+		echo $$ > "$LOCK/pid" 2>/dev/null
+		date +%s > "$LOCK/ts" 2>/dev/null
+		return 0
+	}
+	return 1
+}
+
 locked() {
-	mkdir "$LOCK" 2>/dev/null && { date +%s > "$LOCK/ts" 2>/dev/null; return 0; }
-	local ts
+	_take_lock && return 0
+	local pid ts
+	pid=$(cat "$LOCK/pid" 2>/dev/null)
+	if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+		rm -rf "$LOCK"; _take_lock && return 0
+	fi
 	ts=$(cat "$LOCK/ts" 2>/dev/null || echo 0)
-	if [ "$ts" -gt 0 ] && [ $(( $(date +%s) - ts )) -gt 180 ]; then
-		rm -rf "$LOCK"
-		mkdir "$LOCK" 2>/dev/null && { date +%s > "$LOCK/ts" 2>/dev/null; return 0; }
+	if [ "$ts" -gt 0 ] && [ $(( $(date +%s) - ts )) -gt 60 ]; then
+		rm -rf "$LOCK"; _take_lock && return 0
 	fi
 	return 1
 }

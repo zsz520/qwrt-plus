@@ -18,7 +18,8 @@ LOCK=/var/run/qwrt-usb.lock
 STOPPED=/var/run/qwrt-usb.stopped
 
 # 与旧插件一致的网卡探测顺序
-AUTO_ORDER="rmnet_mhi0.1 wwan0.1 wwan0_1 wwan0 usb0"
+# 优先手机共享；其余 USB 网卡（随身 WiFi 的 eth4 等）由下面的通用扫描兜住
+AUTO_ORDER="usb0"
 
 load_cfg() {
 	config_load "$CONF"
@@ -57,7 +58,7 @@ find_dev() {
 	fi
 
 	for d in $AUTO_ORDER; do
-		[ -d "/sys/class/net/$d" ] && { echo "$d"; return 0; }
+		[ -d "/sys/class/net/$d" ] && is_usb_net "$d" && { echo "$d"; return 0; }
 	done
 
 	for d in $(ls /sys/class/net 2>/dev/null); do

@@ -18,8 +18,8 @@ local function esc(x)
 	return (tostring(x or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 end
 
--- 与 qwrt-usb 的探测保持一致：先固定顺序，再任意 USB 网卡（如 cdc_ether 的 eth4）
-local dev = sh("for d in rmnet_mhi0.1 wwan0.1 wwan0_1 wwan0 usb0; do "
+-- 与 qwrt-usb 的探测保持一致：usb0 优先，其次任意 USB 网卡（如 cdc_ether 的 eth4）
+local dev = sh("for d in usb0; do "
 	.. "[ -d /sys/class/net/$d ] && { echo $d; exit 0; }; done; "
 	.. "for d in /sys/class/net/*; do n=${d##*/}; "
 	.. "case $n in lo|br-*|ath*|wifi*|bond*|dummy*|teql*|ifb*|erspan*|gre*|gretap*|sit*|tunl*|ip6*|soc*) continue;; esac; "
@@ -101,12 +101,12 @@ live.cfgvalue = function()
 				{ T("Vendor", "厂商"), esc(info.vend ~= "" and info.vend or "-") },
 				{ "VID:PID", esc(pair(info.vid, info.pid)) },
 				{ T("Serial", "序列号"), esc(info.serial ~= "" and info.serial or "-") },
-				{ T("USB version", "USB 版本"), esc(info.usbrev ~= "" and info.usbrev or "-") },
+				{ T("USB ver.", "USB 版本"), esc(info.usbrev ~= "" and info.usbrev or "-") },
 				{ T("MAC", "MAC"), esc(info.mac ~= "" and info.mac or "-") },
-				{ T("Link", "链路"), (info.carrier == "1")
-					and T("<span style=\"color:#080\">up</span>", "<span style=\"color:#080\">已连通</span>")
-					or T("<span style=\"color:#c00\">down</span>", "<span style=\"color:#c00\">未连通</span>")
-					.. " (" .. esc(info.state or "-") .. ")" },
+				{ T("Link", "链路"), ((info.carrier == "1")
+					and T("<span style=\"color:#0a0\">up</span>", "<span style=\"color:#0a0\">已连通</span>")
+					or T("<span style=\"color:#c00\">down</span>", "<span style=\"color:#c00\">未连通</span>"))
+					.. " <span style=\"opacity:.55\">(" .. esc(info.state ~= "" and info.state or "-") .. ")</span>" },
 				{ T("Speed / MTU", "速率 / MTU"), esc(speed_s .. " / " .. (info.mtu ~= "" and info.mtu or "-")) },
 				{ T("Selection", "选择方式"), (info.mode == "auto")
 					and T("auto (detected)", "自动探测") or T("manual", "手动指定") },
@@ -116,30 +116,36 @@ live.cfgvalue = function()
 			title = T("Network", "网络状态"),
 			rows = {
 				{ T("IPv4", "IPv4"), esc(info.v4 ~= "" and info.v4 or T("(waiting for DHCP)", "（等待 DHCP）")) },
-				{ T("IPv4 gateway", "IPv4 网关"), esc(info.gw4 ~= "" and info.gw4 or "-") },
+				{ T("IPv4 gw", "IPv4 网关"), esc(info.gw4 ~= "" and info.gw4 or "-") },
 				{ T("IPv6", "IPv6"), esc(info.v6 ~= "" and info.v6 or T("(none)", "（无）")) },
-				{ T("IPv6 gateway", "IPv6 网关"), esc(info.gw6 ~= "" and info.gw6 or "-") },
+				{ T("IPv6 gw", "IPv6 网关"), esc(info.gw6 ~= "" and info.gw6 or "-") },
 				{ "wwan", (info.wwan == "up")
-					and T("<span style=\"color:#080\">up</span>", "<span style=\"color:#080\">已上线</span>")
+					and T("<span style=\"color:#0a0\">up</span>", "<span style=\"color:#0a0\">已上线</span>")
 					or T("<span style=\"color:#c00\">down</span>", "<span style=\"color:#c00\">未上线</span>") },
 				{ T("Uptime", "运行时长"), esc(uptime_s) },
 				{ T("Route metric", "路由 metric"), esc(info.metric ~= "" and info.metric or "-") },
 				{ T("IPv6 relay", "IPv6 中继"), (info.ra == "relay") and T("on", "已开启") or T("off", "关闭") },
-				{ T("Firewall wan zone", "防火墙 wan 区"), esc(info.zone ~= "" and info.zone or "-") },
+				{ T("Firewall zone", "防火墙 wan 区"), esc(info.zone ~= "" and info.zone or "-") },
 				{ T("AP mode", "AP 模式"), (info.ap == "on") and T("on", "已开启") or T("off", "关闭") },
 			},
 		},
 	}
 
+	local function row(k, v)
+		return "<div style=\"display:flex;gap:10px;padding:1px 0;line-height:1.6\">"
+			.. "<span style=\"flex:0 0 104px;opacity:.6;white-space:nowrap\">" .. k .. "</span>"
+			.. "<span style=\"flex:1 1 auto;min-width:0;word-break:break-all\">" .. v .. "</span></div>"
+	end
+
 	local out = ""
 	for _, g in ipairs(groups) do
-		out = out .. "<div style=\"font-weight:bold;margin:6px 0 2px\">" .. g.title .. "</div>"
-			.. "<table style=\"font-size:93%;margin-bottom:8px\">"
-		for _, r in ipairs(g.rows) do
-			out = out .. "<tr><td style=\"padding:1px 14px 1px 0;color:#666;white-space:nowrap\">"
-				.. r[1] .. "</td><td>" .. r[2] .. "</td></tr>"
-		end
-		out = out .. "</table>"
+		local body = ""
+		for _, r in ipairs(g.rows) do body = body .. row(r[1], r[2]) end
+		out = out .. "<div style=\"margin:0 0 12px\">"
+			.. "<div style=\"font-weight:600;font-size:94%;opacity:.8;margin:0 0 4px;"
+			.. "padding-bottom:3px;border-bottom:1px solid rgba(128,128,128,.28)\">" .. g.title .. "</div>"
+			.. "<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr));"
+			.. "column-gap:28px\">" .. body .. "</div></div>"
 	end
 	return out
 end
@@ -160,9 +166,9 @@ o.description = T("Creates network.wwan + firewall zone membership and brings it
 o = s:option(Value, "device", T("USB interface", "USB 网卡"))
 o.default = "auto"
 o.rmempty = false
-o.description = T("auto = MHI/QMI module then wwan0 then usb0, finally any other USB NIC "
-	.. "(a USB dongle may show up as eth4, that works too).",
-	"auto = 先找 MHI/QMI 模块 → wwan0 → usb0，再回退到任意 USB 网卡（随身 WiFi 常被识别成 eth4，同样支持）；也可手填网卡名。")
+o.description = T("auto = prefer usb0 (phone tethering), otherwise pick any USB NIC "
+	.. "(a portable WiFi dongle usually shows up as eth4). You can also type a name.",
+	"auto = 优先手机共享（usb0），否则自动识别任意 USB 网卡（随身 WiFi 常被识别成 eth4）；也可手填网卡名。")
 
 o = s:option(Value, "lan", T("LAN interface", "LAN 接口"))
 o.default = "lan"

@@ -13,6 +13,7 @@ QWRT / OpenWrt 上的一堆「本该有但没有」的小功能，打包成一�
 |---|---|---|---|
 | **USB 网络共享** | 网络 → QWRT 增强 → USB 网络共享 | ✅ 已发布 | 手机插 USB 口即可整网（含有线 + WiFi）上网，并把手机的 IPv6 `/64` 中继给 LAN；USB 优先、有线兜底。可完全替代 `luci-app-modemdata` 的 USB 共享部分 |
 | **WiFi 快捷设置** | 网络 → QWRT 增强 → WiFi 快捷设置 | ✅ 已发布 | 勾选多个 SSID，一次批量改 WiFi 名/密码；「合并为同一名称」一键做 2.4G/5G 合一；开放网络设密码自动升级 WPA2 |
+| **一键 AP 模式** | 系统 → 一键 AP 模式 | ✅ 已发布 | 上联口桥进 LAN，管理地址交给上级主路由（AC）下发，关本机 DHCP/NAT，一台路由器秒变 AP |
 | 更多 | — | 规划中 | 想到再加，欢迎提 issue |
 
 ---
@@ -101,17 +102,61 @@ uci commit; /etc/init.d/odhcpd restart
 - 保存后默认执行 `wifi reload`（可关），已连接设备会重连
 - **密码不落地**：写入 `/etc/config/wireless` 后，表单里的明文会被立刻清空，不会留在 `/etc/config/qwrt-plus`
 
+
 ---
 
-## 三、安装
+# 模块三：一键 AP 模式
+
+把本机变成上级主路由（AC）后面的**纯无线接入点**，适合「AC + 多台 AP」的组网，也适合把闲置路由器当无线交换机用。
+
+菜单在 **系统 → 一键 AP 模式**（英文界面 `System → One-click AP`）。
+
+## 3.1 它做了什么
+
+| 步骤 | 具体改动 |
+|---|---|
+| 上联口并入 LAN | 把 `uplink`（默认原 WAN 口 `eth3`）加进 `br-lan` 的 `ports`，物理上变成「交换机 + AP」 |
+| 去掉本机 WAN | 删除 `network.wan` / `network.wan6`，不再自己拨号 |
+| 管理地址 | `mgmt=dhcp` → `lan.proto=dhcp`，由上级主路由分配；`mgmt=static` → 用你填的 IP/掩码/网关/DNS |
+| 关掉本机 DHCP / RA | `dhcp.lan.ignore=1`、`ra/dhcpv6=disabled`，并 stop+disable `odhcpd` |
+| 关掉 NAT | `firewall` stop + disable（AP 模式不需要 NAT，避免误拦） |
+| 停掉 USB 共享 | `qwrt-usb stop`（AP 模式下它没有意义，也不会来抢 `wwan`） |
+| 保底地址 | `mgmt=dhcp` 时若 60 秒仍没拿到地址，自动给 `br-lan` 补 `192.168.1.1/24`，防止彻底失联 |
+| 先备份 | 改动前把 `network/dhcp/firewall/wireless` 备份到 `/etc/qwrt-plus/ap-backup/` |
+
+**取消勾选「启用 AP 模式」并保存** = 从备份还原路由模式（并重新启用 firewall / odhcpd / USB 共享），
+所以这是一个可逆的开关。
+
+## 3.2 用法
+
+1. 把上级主路由（AC）的 LAN 口 → 本机原来的 WAN 口，用网线接好
+2. 打开 **系统 → 一键 AP 模式**，确认「上联口」= 你插的那个口（默认 `eth3`）
+3. 管理地址选 **由上级 DHCP 下发**，勾上「启用 AP 模式」，保存
+4. 页面会跳一下，之后到上级主路由的客户端列表里找这台设备的新 IP 访问
+
+命令行等价操作：
+
+```sh
+/etc/init.d/qwrt-ap preview   # 只打印将要做的改动，不执行（安心用）
+/etc/init.d/qwrt-ap apply     # 切到 AP 模式
+/etc/init.d/qwrt-ap status    # 看当前模式 / br-lan 地址 / 各服务状态
+/etc/init.d/qwrt-ap restore   # 回退到路由模式
+```
+
+> 提示：切换的瞬间管理 IP 会变，SSH/Web 会断。建议**先接好上级网线再切**，
+> 或者把 `mgmt` 设为 `static` 并用一个你确定不冲突的地址。
+
+---
+
+## 四、安装
 
 ### 方式 A：直接装 Release 里的 ipk（最快）
 
 到 [Releases](https://github.com/zsz520/qwrt-plus/releases) 下载 `qwrt-plus_<版本>_all.ipk`：
 
 ```sh
-scp qwrt-plus_2.0.0-1_all.ipk root@192.168.1.1:/tmp/
-ssh root@192.168.1.1 'opkg install /tmp/qwrt-plus_2.0.0-1_all.ipk'
+scp qwrt-plus_2.1.0-1_all.ipk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 'opkg install /tmp/qwrt-plus_2.1.0-1_all.ipk'
 ```
 
 依赖只有 `luci-base` 和 `odhcpd-ipv6only`，OpenWrt/QWRT 默认都有；装完自动 `enable` 并 `apply`。
@@ -137,16 +182,16 @@ ssh root@192.168.1.1 'sh /tmp/qwrt-plus/tools/install.sh'
 
 装完菜单在 **网络 → QWRT 增强**（英文界面 `Network → QWRT Plus`）。
 
-## 四、迁移
+## 五、迁移
 
-### 4.1 从 `usbwan`（旧名，≤ v1.1.0）
+### 5.1 从 `usbwan`（旧名，≤ v1.1.0）
 
 ```sh
-opkg install /tmp/qwrt-plus_2.0.0-1_all.ipk      # 先装新的
+opkg install /tmp/qwrt-plus_2.1.0-1_all.ipk      # 先装新的
 sh /tmp/qwrt-plus/tools/migrate-from-usbwan.sh    # 搬家 + 卸掉旧包
 ```
 
-### 4.2 从 `luci-app-modemdata`
+### 5.2 从 `luci-app-modemdata`
 
 ```sh
 uci set modemdata.@service[0].enabled='0'; uci commit modemdata
@@ -155,7 +200,7 @@ uci set modemdata.@service[0].enabled='0'; uci commit modemdata
 /etc/init.d/qwrt-usb apply
 ```
 
-## 五、验证
+## 六、验证
 
 ```sh
 ip -4 addr show usb0 | grep 'inet '            # 来自手机 DHCP
@@ -173,19 +218,20 @@ Get-NetIPAddress -AddressFamily IPv6          # 出现与 usb0 相同前缀的 /
 ping -6 2400:3200::1
 ```
 
-## 六、仓库结构与自动发布
+## 七、仓库结构与自动发布
 
 ```text
 qwrt-plus/
 ├── Makefile                       OpenWrt 包定义
 ├── files/
 │   ├── etc/config/qwrt-plus       usb / wifi 两个段
-│   ├── etc/init.d/qwrt-usb
+│   ├── etc/init.d/qwrt-usb          USB 共享
+│   ├── etc/init.d/qwrt-ap           一键 AP
 │   ├── etc/hotplug.d/{iface,net}/99-qwrt-usb
 │   ├── etc/uci-defaults/90-qwrt-plus
 │   └── usr/lib/lua/luci/
 │       ├── controller/qwrt.lua            菜单：网络 → QWRT 增强
-│       └── model/cbi/qwrt/{usb,wifi}.lua  两个模块的页面
+│       └── model/cbi/qwrt/{usb,wifi,ap}.lua   三个模块的页面
 ├── tools/{mkipk.py,verify.py,install.sh,migrate-from-usbwan.sh}
 └── .github/workflows/release.yml  打 tag → 构建 ipk → 发 Release
 ```
@@ -199,19 +245,25 @@ git tag v2.0.1 && git push origin v2.0.1
 Actions 用 `tools/mkipk.py` 打出 `qwrt-plus_2.0.1-1_all.ipk`，跑 `verify.py` 校验，然后建 Release 并附加。
 也可以手动 `Run workflow`，只产出 artifact 不发版。
 
-## 七、路线图
+## 八、路线图
 
 - [x] USB 网络共享（IPv4 + IPv6 中继 + 主备）
 - [x] WiFi 快捷设置（批量改名/改密码、2.4G/5G 合并）
+- [x] 一键 AP 模式（上联桥接 + 关闭本机 DHCP/NAT + 保底地址）
 - [ ] 更多：待定（欢迎开 issue 提需求）
 
-## 八、卸载
+## 九、卸载
 
 ```sh
 opkg remove qwrt-plus     # prerm 会先 stop，还原 lan / 防火墙区
 ```
 
 ## 变更记录
+
+### v2.1.0
+- 新增 **一键 AP 模式**（挂载在「系统」菜单）：上联口并入 br-lan、管理地址由上级 DHCP 下发、
+  关闭本机 DHCP/RA/NAT、停用 USB 共享；改动前自动备份，60 秒无地址自动补保底地址
+- `qwrt-ap` 提供 `preview / apply / status / restore`，可先预演再执行
 
 ### v2.0.0（项目更名 QWRT 增强 · qwrt-plus）
 - 包名/服务名改为 `qwrt-plus` / `qwrt-usb`，配置文件合并为 `/etc/config/qwrt-plus`

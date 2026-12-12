@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=qwrt-plus
-PKG_VERSION:=2.0.0
+PKG_VERSION:=2.1.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=zsz520 <zsz520@users.noreply.github.com>
@@ -11,7 +11,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/qwrt-plus
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=QWRT Plus - USB tethering, WiFi quick setup
+  TITLE:=QWRT Plus - USB tethering, WiFi quick setup, one-click AP
   DEPENDS:=+luci-base +odhcpd-ipv6only
   PKGARCH:=all
 endef
@@ -38,6 +38,7 @@ define Package/qwrt-plus/install
 
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-usb $(1)/etc/init.d/qwrt-usb
+	$(INSTALL_BIN) ./files/etc/init.d/qwrt-ap $(1)/etc/init.d/qwrt-ap
 
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/99-qwrt-usb $(1)/etc/hotplug.d/iface/99-qwrt-usb
@@ -54,6 +55,7 @@ define Package/qwrt-plus/install
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/model/cbi/qwrt
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/usb.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/usb.lua
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua
+	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/ap.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/ap.lua
 endef
 
 define Package/qwrt-plus/postinst

@@ -21,17 +21,18 @@ import gzip
 import time
 
 NAME = "qwrt-plus"
-DEFAULT_VERSION = "2.0.0-1"
+DEFAULT_VERSION = "2.1.0-1"
 ARCH = "all"
 MAINTAINER = "zsz520 <zsz520@users.noreply.github.com>"
 DEPENDS = "luci-base, odhcpd-ipv6only"
 SECTION = "net"
-DESCRIPTION_SHORT = "QWRT Plus: USB tethering (IPv4/IPv6) + WiFi quick setup"
+DESCRIPTION_SHORT = "QWRT Plus: USB tethering, WiFi quick setup, one-click AP"
 DESCRIPTION_LONG = (
     "USB tethering: creates network.wwan + firewall zone, relays the phone's IPv6 "
     "/64 to LAN clients via odhcpd relay, prefers USB over the wired WAN. "
     "WiFi quick setup: change SSID/password of several SSIDs at once with a merge "
-    "switch for 2.4G/5G unification."
+    "switch for 2.4G/5G unification. One-click AP: bridge the uplink into LAN, take "
+    "the management address from the upstream router and disable local DHCP/NAT."
 )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

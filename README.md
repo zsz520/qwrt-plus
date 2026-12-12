@@ -4,16 +4,16 @@
 [![build](https://github.com/zsz520/qwrt-plus/actions/workflows/release.yml/badge.svg)](https://github.com/zsz520/qwrt-plus/actions/workflows/release.yml)
 [![license](https://img.shields.io/github/license/zsz520/qwrt-plus)](LICENSE)
 
-QWRT / OpenWrt 上的一堆「本该有但没有」的小功能，打包成一个插件，菜单统一放在 **网络 → QWRT 增强**。
+QWRT / OpenWrt 上的一堆「本该有但没有」的小功能，打包成一个插件，菜单统一放在 **系统 → QWRT 增强**。
 界面中英双语，跟随 LuCI 语言设置；打 tag 自动构建 ipk 并发 Release。
 
 ## 模块一览
 
 | 模块 | 菜单 | 状态 | 说明 |
 |---|---|---|---|
-| **USB 网络共享** | 网络 → QWRT 增强 → USB 网络共享 | ✅ 已发布 | 手机插 USB 口即可整网（含有线 + WiFi）上网，并把手机的 IPv6 `/64` 中继给 LAN；USB 优先、有线兜底。可完全替代 `luci-app-modemdata` 的 USB 共享部分 |
-| **WiFi 快捷设置** | 网络 → QWRT 增强 → WiFi 快捷设置 | ✅ 已发布 | 勾选多个 SSID，一次批量改 WiFi 名/密码；「合并为同一名称」一键做 2.4G/5G 合一；开放网络设密码自动升级 WPA2 |
-| **一键 AP 模式** | 系统 → 一键 AP 模式 | ✅ 已发布 | 上联口桥进 LAN，管理地址交给上级主路由（AC）下发，关本机 DHCP/NAT，一台路由器秒变 AP |
+| **USB 网络共享** | 系统 → QWRT 增强 → USB 网络共享 | ✅ 已发布 | 手机插 USB 口即可整网（含有线 + WiFi）上网，并把手机的 IPv6 `/64` 中继给 LAN；USB 优先、有线兜底。可完全替代 `luci-app-modemdata` 的 USB 共享部分 |
+| **WiFi 快捷设置** | 系统 → QWRT 增强 → WiFi 快捷设置 | ✅ 已发布 | 勾选多个 SSID，一次批量改 WiFi 名/密码；「合并为同一名称」一键做 2.4G/5G 合一；开放网络设密码自动升级 WPA2 |
+| **一键 AP 模式** | 系统 → QWRT 增强 → 一键 AP 模式 | ✅ 已发布 | 上联口桥进 LAN，管理地址交给上级主路由（AC）下发，关本机 DHCP/NAT，一台路由器秒变 AP |
 | 更多 | — | 规划中 | 想到再加，欢迎提 issue |
 
 ---
@@ -109,7 +109,7 @@ uci commit; /etc/init.d/odhcpd restart
 
 把本机变成上级主路由（AC）后面的**纯无线接入点**，适合「AC + 多台 AP」的组网，也适合把闲置路由器当无线交换机用。
 
-菜单在 **系统 → 一键 AP 模式**（英文界面 `System → One-click AP`）。
+菜单在 **系统 → QWRT 增强 → 一键 AP 模式**（英文界面 `System → QWRT Plus → One-click AP`）。
 
 ## 3.1 它做了什么
 
@@ -130,7 +130,7 @@ uci commit; /etc/init.d/odhcpd restart
 ## 3.2 用法
 
 1. 把上级主路由（AC）的 LAN 口 → 本机原来的 WAN 口，用网线接好
-2. 打开 **系统 → 一键 AP 模式**，确认「上联口」= 你插的那个口（默认 `eth3`）
+2. 打开 **系统 → QWRT 增强 → 一键 AP 模式**，确认「上联口」= 你插的那个口（默认 `eth3`）
 3. 管理地址选 **由上级 DHCP 下发**，勾上「启用 AP 模式」，保存
 4. 页面会跳一下，之后到上级主路由的客户端列表里找这台设备的新 IP 访问
 
@@ -180,7 +180,7 @@ scp -r qwrt-plus root@192.168.1.1:/tmp/
 ssh root@192.168.1.1 'sh /tmp/qwrt-plus/tools/install.sh'
 ```
 
-装完菜单在 **网络 → QWRT 增强**（英文界面 `Network → QWRT Plus`）。
+装完菜单在 **系统 → QWRT 增强**（英文界面 `System → QWRT Plus`）。
 
 ## 五、迁移
 
@@ -230,7 +230,7 @@ qwrt-plus/
 │   ├── etc/hotplug.d/{iface,net}/99-qwrt-usb
 │   ├── etc/uci-defaults/90-qwrt-plus
 │   └── usr/lib/lua/luci/
-│       ├── controller/qwrt.lua            菜单：网络 → QWRT 增强
+│       ├── controller/qwrt.lua            菜单：系统 → QWRT 增强
 │       └── model/cbi/qwrt/{usb,wifi,ap}.lua   三个模块的页面
 ├── tools/{mkipk.py,verify.py,install.sh,migrate-from-usbwan.sh}
 └── .github/workflows/release.yml  打 tag → 构建 ipk → 发 Release
@@ -259,6 +259,10 @@ opkg remove qwrt-plus     # prerm 会先 stop，还原 lan / 防火墙区
 ```
 
 ## 变更记录
+
+### v2.2.0
+- 菜单结构统一：**系统 → QWRT 增强 → { USB 网络共享, WiFi 快捷设置, 一键 AP 模式 }**
+  （原来 USB/WiFi 在「网络」下、一键 AP 单独在「系统」下）
 
 ### v2.1.0
 - 新增 **一键 AP 模式**（挂载在「系统」菜单）：上联口并入 br-lan、管理地址由上级 DHCP 下发、

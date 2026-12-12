@@ -77,7 +77,7 @@ uci commit; /etc/init.d/odhcpd restart
 | `enabled` | 1 | 开 → 建 `wwan` 并拉起；关 → 拆掉并还原 |
 | `device` | `auto` | `auto` 自动识别**所有挂在 USB 总线上的网卡**。网卡名由内核按本机网口数量分配（`eth4` / `eth5` / `usb0` / `wwan0` …，**不固定**），判定依据是 `/sys/class/net/<dev>/device` 的 realpath 含 `/usb`，与名字无关；也可手填 |
 | `usb3_prefer` | `1` | 多块 USB 网卡时选 **USB 链路速率最高**的那块；只插一块时无影响（不改变任何链路速率）|
-| `failsafe_keep` | `0` | AP 模式下**常驻**保底地址（开：与上级地址并存；关：仅在上级 60 秒没给地址时临时补上）|
+| `failsafe_keep` | `0` | AP 模式下**常驻**保底地址（开：与上级地址并存，被冲掉自动补回；关：`br-lan` 连续 60 秒拿不到上级地址才临时补上，上级一恢复就自动摘掉——**中途拔线、上级重启也算**）|
 | `usb3_off` | `0` | 关闭 **USB 3.0 超速总线**：解绑 SS 根集线器的 hub 驱动，USB 3.x 设备回落到 USB2 高速 480 Mbps，消除 5 Gbps 链路对 2.4GHz 无线的干扰。切换后需重新插拔一次设备；本身是 USB2.0 的设备不受影响 |
 | `lan` | `lan` | 下游接口 |
 | `ipv6` | 1 | 是否把手机的 IPv6 `/64` 中继给 LAN |
@@ -168,7 +168,7 @@ cat /var/run/qwrt-led.state        # online / offline
 | 关掉本机 DHCP / RA | `dhcp.lan.ignore=1`、`ra/dhcpv6=disabled`，并 stop+disable `odhcpd` |
 | 关掉 NAT | `firewall` stop + disable（AP 模式不需要 NAT，避免误拦） |
 | 停掉 USB 共享 | `qwrt-usb stop`（AP 模式下它没有意义，也不会来抢 `wwan`） |
-| 保底地址 | `mgmt=dhcp` 时若 60 秒仍没拿到地址，自动给 `br-lan` 补 `192.168.1.1/24`，防止彻底失联 |
+| 保底地址 | 由常驻看门狗 `qwrt-ap-wd` 维护：`mgmt=dhcp` 时 `br-lan` 连续 60 秒拿不到上级地址就补 `failsafe_ip`（默认 `192.168.9.1/24`），上级恢复下发地址后自动摘掉；勾选常驻则一直保留、被 `network restart` 冲掉后 5 秒内补回 |
 | 先备份 | 改动前把 `network/dhcp/firewall/wireless` 备份到 `/etc/qwrt-plus/ap-backup/` |
 
 **取消勾选「启用 AP 模式」并保存** = 从备份还原路由模式（并重新启用 firewall / odhcpd / USB 共享），
@@ -271,14 +271,19 @@ ping -6 2400:3200::1
 qwrt-plus/
 ├── Makefile                       OpenWrt 包定义
 ├── files/
-│   ├── etc/config/qwrt-plus       usb / wifi 两个段
+│   ├── etc/config/qwrt-plus       usb / wifi / ap / led 四个段
 │   ├── etc/init.d/qwrt-usb          USB 共享
 │   ├── etc/init.d/qwrt-ap           一键 AP
+│   ├── etc/init.d/qwrt-ap-wd        AP 保底地址看门狗（常驻）
+│   ├── etc/init.d/qwrt-wd           USB 网卡 TX 挂死自愈
+│   ├── etc/init.d/qwrt-led          LED 联网指示
 │   ├── etc/hotplug.d/{iface,net}/99-qwrt-usb
+│   ├── etc/hotplug.d/iface/98-qwrt-ap-failsafe
 │   ├── etc/uci-defaults/90-qwrt-plus
+│   ├── usr/bin/{qwrt-watch,qwrt-ap-wd,qwrt-led}
 │   └── usr/lib/lua/luci/
-│       ├── controller/qwrt.lua            菜单：系统 → QWRT 增强
-│       └── model/cbi/qwrt/{usb,wifi,ap}.lua   三个模块的页面
+│       ├── controller/qwrt.lua                   菜单：系统 → QWRT 增强
+│       └── model/cbi/qwrt/{usb,wifi,ap,led}.lua   四个模块的页面
 ├── tools/{mkipk.py,verify.py,install.sh,migrate-from-usbwan.sh}
 └── .github/workflows/release.yml  打 tag → 构建 ipk → 发 Release
 ```
@@ -286,17 +291,17 @@ qwrt-plus/
 发新版：
 
 ```sh
-git tag v2.0.1 && git push origin v2.0.1
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-Actions 用 `tools/mkipk.py` 打出 `qwrt-plus_2.0.1-1_all.ipk`，跑 `verify.py` 校验，然后建 Release 并附加。
+Actions 用 `tools/mkipk.py` 打出 `qwrt-plus_X.Y.Z-1_all.ipk`，跑 `verify.py` 校验，然后建 Release 并附加。
 也可以手动 `Run workflow`，只产出 artifact 不发版。
 
 ## 八、路线图
 
 - [x] USB 网络共享（IPv4 + IPv6 中继 + 主备）
 - [x] WiFi 快捷设置（批量改名/改密码、2.4G/5G 合并）
-- [x] 一键 AP 模式（上联桥接 + 关闭本机 DHCP/NAT + 保底地址）
+- [x] 一键 AP 模式（上联桥接 + 关闭本机 DHCP/NAT + 保底地址常驻看门狗）
 - [ ] 更多：待定（欢迎开 issue 提需求）
 
 ## 九、卸载
@@ -314,7 +319,7 @@ opkg remove qwrt-plus     # prerm 会先 stop，还原 lan / 防火墙区
 - **模块二 WiFi 快捷设置**：勾选多个 SSID 批量改名/改密码、2.4G/5G 合并同名、
   开放网络自动升 WPA2、密码不落地
 - **模块三 一键 AP 模式**：上联口桥进 LAN、管理地址由上级 AC 下发、关本机 DHCP/NAT、
-  60 秒无地址补保底地址（默认 `192.168.9.1`）、可一键 restore
+  60 秒无地址补保底地址（默认 `192.168.9.1`，常驻看门狗维护，中途掉线也会补）、可一键 restore
 - **自愈**：`qwrt-wd` 看门狗检测 USB 网卡 TX 队列死锁（carrier=1 但发包计数停滞），
   自动 unbind/bind 复位端口并重新 DHCP
 - 升级安全：`prerm` 不做 stop，`postinst` 清 `stopped` 标记与残留锁后再 `apply`

@@ -1,5 +1,5 @@
 #!/bin/sh
-# qwrt-led - 按联网状态驱动状态灯（未联网红灯 / 联网绿灯），可自定义
+# qwrt-led - 按联网状态驱动状态灯（离线一个灯 / 在线一个灯），灯名和颜色都可自定义
 #   - 只写 /sys/class/leds/<name>/brightness，先把 trigger 置 none 抢过控制权
 #   - 每轮都重写一次，其它守护进程（如 qmodem_led）改了也会被拉回来
 #   - stop 时还原进入前的 trigger 与亮度
@@ -41,6 +41,15 @@ pick_led() {
 		done
 	done
 	echo ""
+}
+
+# 把自动选中的灯写回配置：换机型后页面上直接显示真实值，而不是一个不存在的名字
+persist_pick() {
+	local val="$1" opt="$2"
+	[ -n "$val" ] || return 0
+	[ "$(uci -q get "$CONF.$SEC.$opt")" = "$val" ] && return 0
+	uci set "$CONF.$SEC.$opt=$val" 2>/dev/null && uci commit "$CONF" 2>/dev/null && \
+		log "自动匹配 $opt = $val（配置里原来的灯在本机不存在）"
 }
 
 save_orig() {
@@ -95,8 +104,12 @@ main() {
 	green=$(pick_led "$green" '*green*' '*white*' '*status*')
 	[ "$red" = "$green" ] && green=""
 
+	# 把自动选中的灯写回配置：换机型后页面上直接显示真实值，而不是一个不存在的名字
+	persist_pick "$red" red
+	persist_pick "$green" green
+
 	save_orig $red $green $others
-	log "启动：红=$red 绿=$green 其它=${others:-无} 判定=$check 间隔=${interval}s"
+	log "启动：离线灯=${red:-无} 在线灯=${green:-无} 其它=${others:-无} 判定=$check 间隔=${interval}s"
 
 	trap 'restore_orig; log "已还原 LED 原始状态"; exit 0' TERM INT
 
@@ -116,6 +129,8 @@ main() {
 		red=$(pick_led "$red" '*red*' '*power*')
 		green=$(pick_led "$green" '*green*' '*white*' '*status*')
 		[ "$red" = "$green" ] && green=""
+		persist_pick "$red" red
+		persist_pick "$green" green
 
 		if is_online "$check" "$host"; then
 			[ "$red" != "$green" ] && led_set "$red" 0

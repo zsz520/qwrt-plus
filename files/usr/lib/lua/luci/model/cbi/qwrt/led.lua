@@ -53,7 +53,7 @@ m = Map("qwrt-plus",
 	T("LED", "LED 配置"),
 	T("Drive the status LEDs by connectivity: red while offline, green while online. "
 		.. "LED names differ per device — everything below is auto-detected from /sys/class/leds.",
-	  "按联网状态驱动状态灯：未联网亮红灯、联网亮绿灯。不同设备的 LED 名称不一样，"
+	  "按联网状态驱动状态灯：离线时亮一个灯、在线时亮另一个。灯的颜色和名字各设备不同，本机有什么就选什么，"
 		.. "下面的下拉都是本机 /sys/class/leds 实时枚举出来的。"))
 
 local st = m:section(NamedSection, "led", "led", T("Status", "当前状态"))
@@ -68,12 +68,12 @@ live.cfgvalue = function()
 		{ T("Daemon", "守护进程"), (running == "1")
 			and pill(T("running", "运行中"), "ok") or pill(T("stopped", "未运行"), "bad") },
 		{ T("Link", "链路"), (state == "online")
-			and pill(T("online — green", "已联网 → 绿灯"), "ok")
+			and pill(T("online", "已联网"), "ok")
 			or ((state == "offline")
-				and pill(T("offline — red", "未联网 → 红灯"), "bad")
+				and pill(T("offline", "未联网"), "bad")
 				or pill(T("unknown yet", "尚未判定"), "muted")) },
-		{ T("Red LED", "红灯"), esc(red ~= "" and red or T("(none)", "（未指定）")) },
-		{ T("Green LED", "绿灯"), esc(green ~= "" and green or T("(none)", "（未指定）")) },
+		{ T("Offline LED", "离线指示灯"), esc(red ~= "" and red or T("(none)", "（未指定）")) },
+		{ T("Online LED", "在线指示灯"), esc(green ~= "" and green or T("(none)", "（未指定）")) },
 	}
 
 	if #leds > 0 then
@@ -105,23 +105,23 @@ o.description = T("Starts the qwrt-led daemon; turning it off restores the origi
 	.. "and brightness of every LED it touched.",
 	"启动 qwrt-led 守护进程；关闭时把它动过的 LED 的 trigger 与亮度还原成进入前的样子。")
 
-o = s:option(ListValue, "red", T("Red LED (offline)", "红灯（未联网）"))
+o = s:option(ListValue, "red", T("LED when offline", "未联网时点亮的灯"))
 o.default = present(red) and red or (red_guess ~= "" and red_guess or "red:status")
 o.rmempty = false
 for _, name in ipairs(leds) do
 	o:value(name, name)
 end
-o.description = T("Lit while there is no default route (or the ping check fails).",
-	"没有默认路由（或 ping 探测失败）时点亮。")
+o.description = T("Lit while there is no default route (or the ping check fails). Any colour works — red is just the usual choice.",
+	"没有默认路由（或 ping 探测失败）时点亮。颜色不限，红的只是最常见的选择。")
 
-o = s:option(ListValue, "green", T("Green LED (online)", "绿灯（已联网）"))
+o = s:option(ListValue, "green", T("LED when online", "已联网时点亮的灯"))
 o.default = present(green) and green or (green_guess ~= "" and green_guess or "green:status")
 o.rmempty = false
 for _, name in ipairs(leds) do
 	o:value(name, name)
 end
-o.description = T("Lit while the WAN is up. Pick the same LED as red if the device only has one.",
-	"有默认路由且探测通过时点亮。设备只有一个灯时，红绿选同一个即可（灯会按状态亮灭）。")
+o.description = T("Lit while the WAN is up. Pick the same LED as above if the device has only one.",
+	"有默认路由且探测通过时点亮。设备只有一个灯时，两个都选它即可（灯会按状态亮灭）。")
 
 o = s:option(Value, "others", T("Other LEDs to keep off", "其它要强制熄灭的灯"))
 o.rmempty = true

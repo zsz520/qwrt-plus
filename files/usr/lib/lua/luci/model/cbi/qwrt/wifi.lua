@@ -122,8 +122,25 @@ local key = s2:option(Value, "password", T("New password", "新的 WiFi 密码")
 key.password = true
 key.rmempty = true
 key.datatype = "minlength(8)"
-key.description = T("At least 8 characters. Open networks are upgraded to WPA2-PSK automatically.",
-	"至少 8 位；原本是开放网络的，设密码后会自动升级为 WPA2-PSK。")
+key.description = T("At least 8 characters. Leave empty to keep the current password. "
+	.. "Open networks are upgraded to WPA2-PSK automatically when you set one.",
+	"至少 8 位；留空表示不改密码。原本是开放网络的，设了密码会自动升级成 WPA2-PSK。")
+
+local enc = s2:option(ListValue, "enc", T("Encryption", "加密方式"))
+enc:value("keep", T("keep current", "保持不变"))
+enc:value("psk2", T("WPA2-PSK (recommended)", "WPA2-PSK（推荐）"))
+enc:value("sae-mixed", T("WPA2 / WPA3 mixed", "WPA2 / WPA3 混合"))
+enc:value("sae", T("WPA3-SAE", "WPA3-SAE"))
+enc:value("none", T("Open — no password", "开放 — 不设密码"))
+enc.default = "keep"
+enc.rmempty = false
+enc.description = T("Applies to every ticked SSID. WPA3 needs client devices that support it "
+	.. "(phones from 2019 on mostly do); “mixed” keeps old devices working. Switching to an "
+	.. "encrypted mode reuses the current password, or the new one if you filled it in — it must "
+	.. "be at least 8 characters. Choosing “Open” removes the password.",
+	"对勾选的所有 SSID 生效。WPA3 需要客户端支持（2019 年后的手机基本都行），"
+	.. "「混合」可以兼容老设备。切到加密方式时会沿用当前密码（填了新密码就用新的），密码至少要 8 位；"
+	.. "选「开放」会删掉密码。")
 
 local merge = s2:option(Flag, "merge", T("Merge to one name", "合并为同一名称"))
 merge.default = 0
@@ -151,6 +168,7 @@ m.on_after_commit = function()
 
 	local new_ssid  = c:get("qwrt-plus", "wifi", "ssid") or ""
 	local new_key   = c:get("qwrt-plus", "wifi", "password") or ""
+	local want_enc  = c:get("qwrt-plus", "wifi", "enc") or "keep"
 	local do_merge  = (c:get("qwrt-plus", "wifi", "merge") == "1")
 	local do_reload = (c:get("qwrt-plus", "wifi", "reapply") ~= "0")
 
@@ -159,22 +177,46 @@ m.on_after_commit = function()
 	end
 
 	local changed = 0
+	local enc_skip = 0
 
 	for _, sec in ipairs(picked) do
-		local enc = c:get("wireless", sec, "encryption") or "none"
+		local cur_enc = c:get("wireless", sec, "encryption") or "none"
+		local cur_key = c:get("wireless", sec, "key") or ""
 
 		if new_ssid ~= "" then
 			c:set("wireless", sec, "ssid", new_ssid)
 			changed = changed + 1
 		end
 
+		-- 先写密码：开放网络设密码时顺手升级成 WPA2-PSK
 		if new_key ~= "" then
-			if enc == "none" or enc == "" then
-				c:set("wireless", sec, "encryption", "psk2")
-				c:set("wireless", sec, "key_mgmt", "psk2")
-			end
 			c:set("wireless", sec, "key", new_key)
+			if cur_enc == "none" or cur_enc == "" then
+				c:set("wireless", sec, "encryption", "psk2")
+				cur_enc = "psk2"
+			end
 			changed = changed + 1
+		end
+
+		-- 再按用户选的加密方式覆盖（以它为准）
+		if want_enc ~= "keep" and want_enc ~= "" then
+			if want_enc == "none" then
+				c:set("wireless", sec, "encryption", "none")
+				c:delete("wireless", sec, "key")
+				c:delete("wireless", sec, "key_mgmt")
+				changed = changed + 1
+			else
+				-- 沿用当前密码，或刚填的新密码；不足 8 位就不能开加密，否则客户端连不上
+				local k = (new_key ~= "") and new_key or cur_key
+				if #k >= 8 then
+					c:set("wireless", sec, "encryption", want_enc)
+					-- key_mgmt 是早期版本写进去的无效项，顺手清掉
+					c:delete("wireless", sec, "key_mgmt")
+					changed = changed + 1
+				else
+					enc_skip = enc_skip + 1
+				end
+			end
 		end
 	end
 
@@ -192,7 +234,14 @@ m.on_after_commit = function()
 		luci.sys.call("wifi reload >/dev/null 2>&1")
 	end
 
-	luci.sys.call("logger -t qwrt-wifi applied_" .. #picked .. "_ssid_changed_" .. changed)
+	luci.sys.call("logger -t qwrt-wifi applied_" .. #picked .. "_ssid_changed_" .. changed
+		.. "_enc_" .. want_enc .. "_skipped_" .. enc_skip)
+
+	if enc_skip > 0 then
+		m.message = T(
+			string.format("Encryption was not changed for %d SSID(s): the password is shorter than 8 characters.", enc_skip),
+			string.format("有 %d 个 SSID 的加密方式没改：密码不足 8 位。", enc_skip))
+	end
 end
 
 return m

@@ -1,0 +1,88 @@
+#!/bin/sh
+# qwrt-ap-wd - AP 模式保底管理地址看门狗（常驻，非 AP 模式空转）
+#
+#   failsafe_keep=1（常驻）：保底地址一直挂在 br-lan 上；被 network restart /
+#                            ifup lan 冲掉后 5 秒内自动补回。
+#   failsafe_keep=0（默认）：只有在 br-lan 连续 60 秒拿不到"上级下发的地址"时
+#                            才临时补一个；上级一旦恢复下发地址，立刻摘掉。
+#
+#   "上级下发的地址" = br-lan 上除保底地址以外的任一 IPv4，
+#   169.254.x.x（DHCP 失败的自分配地址）不算，视为没有地址。
+
+CONF=qwrt-plus
+MARK=/etc/qwrt-plus/ap.active
+STATE=/var/run/qwrt-ap-wd.state
+BR=${QWRT_AP_WD_BR:-br-lan}      # 被监控的桥（调试时可指向测试接口）
+TICK=${QWRT_AP_WD_TICK:-5}       # 轮询间隔（秒）
+NEED=${QWRT_AP_WD_NEED:-60}      # 连续多久没有上级地址才补保底
+
+addrs_of() {
+	ip -4 -o addr show "$BR" 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p'
+}
+
+miss=0
+
+while true; do
+	sleep "$TICK"
+
+	[ -f "$MARK" ] || { miss=0; continue; }
+	[ -e "/sys/class/net/$BR" ] || continue
+	# 静态管理地址是用户自己填的，不会掉，不需要兜底
+	[ "$(uci -q get network.lan.proto)" = "dhcp" ] || { miss=0; continue; }
+
+	fsip=$(uci -q get $CONF.ap.failsafe_ip)
+	[ -n "$fsip" ] || fsip=192.168.9.1
+	fkeep=$(uci -q get $CONF.ap.failsafe_keep)
+	[ -n "$fkeep" ] || fkeep=0
+
+	has_fs=0
+	up=""
+	for a in $(addrs_of); do
+		if [ "$a" = "$fsip" ]; then
+			has_fs=1
+		else
+			case "$a" in
+				169.254.*) : ;;
+				*) up="$a" ;;
+			esac
+		fi
+	done
+
+	# ---- 常驻模式：不管上级有没有地址，保底地址都必须一直在 ----
+	# （network restart / ifup lan 会把运行时地址全部冲掉，这时上级可能
+	#   几秒内就重新下发地址，所以不能只在"没有上级地址"时才补）
+	if [ "$fkeep" = "1" ]; then
+		if [ "$has_fs" != "1" ]; then
+			ip link set "$BR" up 2>/dev/null
+			if ip addr add "$fsip/24" dev "$BR" 2>/dev/null; then
+				logger -t qwrt-ap "保底地址 $fsip 已常驻（备用入口）"
+				echo "$(date +%s) keep $fsip" >> "$STATE"
+			fi
+		fi
+		miss=0
+		continue
+	fi
+
+	# ---- 非常驻：有上级地址就正常，顺手把临时补的地址摘掉 ----
+	if [ -n "$up" ]; then
+		# 只在这里摘：up 非空 → 摘完还有地址，不会自我失联
+		if [ "$has_fs" = "1" ]; then
+			if ip addr del "$fsip/24" dev "$BR" 2>/dev/null; then
+				logger -t qwrt-ap "上级已恢复（$up），已摘除临时保底地址 $fsip"
+				echo "$(date +%s) del $fsip up=$up" >> "$STATE"
+			fi
+		fi
+		miss=0
+		continue
+	fi
+
+	# ---- 非常驻：连续 NEED 秒都没有上级地址才补 ----
+	miss=$((miss + TICK))
+	[ "$miss" -ge "$NEED" ] || continue
+	[ "$has_fs" = "1" ] && continue
+	ip link set "$BR" up 2>/dev/null
+	if ip addr add "$fsip/24" dev "$BR" 2>/dev/null; then
+		logger -t qwrt-ap "上级断开已超过 ${NEED}s，临时启用保底地址 $fsip"
+		echo "$(date +%s) add $fsip" >> "$STATE"
+	fi
+done

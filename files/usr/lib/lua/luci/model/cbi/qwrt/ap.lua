@@ -15,6 +15,9 @@ local odhcpd  = sh("/etc/init.d/odhcpd enabled >/dev/null 2>&1 && echo on") == "
 local backup  = sh("cat /etc/qwrt-plus/ap-backup/timestamp 2>/dev/null")
 local mgmt    = uci:get("qwrt-plus", "ap", "mgmt") or "dhcp"
 local fsip    = uci:get("qwrt-plus", "ap", "failsafe_ip") or "192.168.9.1"
+local fkeep   = uci:get("qwrt-plus", "ap", "failsafe_keep") or "0"
+local fs_on   = sh("ip -4 addr show br-lan 2>/dev/null | grep -qF ' " .. fsip .. "/' && echo 1") == "1"
+local wd_on   = sh("ps w 2>/dev/null | grep -q '[q]wrt-ap-wd' && echo 1") == "1"
 
 m = Map("qwrt-plus",
 	T("One-click AP mode", "一键 AP 模式"),
@@ -40,7 +43,10 @@ live.cfgvalue = function()
 			.. pill(carrier and T("link up", "已连通") or T("no link", "未连通"), carrier and "ok" or "bad") },
 		{ T("Management", "管理地址"), (mgmt == "static")
 			and T("static", "静态") or T("DHCP from upstream", "由上级 DHCP 下发") },
-		{ T("Fallback", "保底地址"), esc(fsip) },
+		{ T("Fallback", "保底地址"), esc(fsip) .. " "
+			.. pill(fs_on and T("in use", "已挂上") or T("standby", "待命"), fs_on and "warn" or "ok") },
+		{ T("Fallback guard", "保底守护"), ((fkeep == "1") and T("always on", "常驻") or T("after 60s offline", "断开 60 秒才补，恢复即摘"))
+			.. " " .. pill(wd_on and T("running", "运行中") or T("stopped", "未运行"), wd_on and "ok" or "bad") },
 		{ T("Local DHCP", "本机 DHCP"), dhcp_on and T("on", "开启") or T("off (AP mode)", "关闭（AP 模式）") },
 		{ T("odhcpd", "odhcpd"), odhcpd and T("running", "运行中") or T("disabled", "已停用") },
 		{ T("Backup", "备份"), esc(backup ~= "" and backup or T("none", "无")) },
@@ -73,8 +79,8 @@ o:value("dhcp", T("DHCP from upstream (recommended)", "由上级 DHCP 下发（�
 o:value("static", T("Static", "静态"))
 o.default = "dhcp"
 o.rmempty = false
-o.description = T("If the upstream gives no lease within 60s, the fallback address below is added.",
-	"若 60 秒内上级没下发地址，会自动补下面的保底地址，避免失联。")
+o.description = T("If the upstream gives no lease for 60 seconds (including a mid-run cable pull), the fallback address below is added automatically.",
+	"br-lan 连续 60 秒拿不到上级下发的地址，就会自动补下面的保底地址，避免失联（中途掉线也算）。")
 
 o = s:option(Value, "failsafe_ip", T("Fallback address", "保底地址"))
 o.datatype = "ip4addr"
@@ -83,15 +89,18 @@ o.description = T("Only used when the upstream gives no DHCP lease. Pick a subne
 	"仅在上游没给地址时使用。选一个与主路由不同网段的地址，例如 192.168.9.1。")
 
 o = s:option(Flag, "failsafe_keep", T("Keep the fallback address permanently",
-	"保底地址常驻（关闭则等 60 秒）"))
+	"保底地址常驻（关闭则断开 60 秒才补）"))
 o.default = 0
 o.rmempty = false
 o.description = T("On: the fallback address stays on br-lan next to the upstream one, so you "
-	.. "always have a fixed way back in. Off (default): it is only added when the upstream "
-	.. "gives no DHCP lease within 60 seconds. It never hands out DHCP and never affects routing; "
-	.. "pick a subnet that does not collide with your main router.",
+	.. "always have a fixed way back in. Off (default): a background guard adds it only after "
+	.. "br-lan has had no upstream lease for 60 seconds — a mid-run cable pull or upstream reboot "
+	.. "counts too — and removes it again as soon as the upstream hands out an address. "
+	.. "It never hands out DHCP and never affects routing; pick a subnet that does not collide "
+	.. "with your main router.",
 	"开：上级地址之外再常驻这个固定地址，随时有备用入口；"
-	.. "关（默认）：只在上级 60 秒内没下发地址时才临时补上。"
+	.. "关（默认）：后台守护盯着 br-lan，连续 60 秒拿不到上级地址才临时补上（中途拔线、上级重启也算），"
+	.. "上级一恢复下发地址就自动摘掉。"
 	.. "它不发 DHCP、不影响默认路由；请选一个与主路由不冲突的网段。")
 
 local ip = s:option(Value, "ip", T("IP address", "IP 地址"), T("e.g. 192.168.1.2", "例如 192.168.1.2"))

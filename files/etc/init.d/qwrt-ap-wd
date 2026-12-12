@@ -1,0 +1,19 @@
+#!/bin/sh /etc/rc.common
+# qwrt-ap-wd - AP 模式保底管理地址看门狗
+# 常驻运行：非 AP 模式只是空转（5 秒一次 stat），不占资源、不改任何配置
+START=99
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /bin/sh /usr/bin/qwrt-ap-wd
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 0
+	procd_set_param stderr 0
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger "qwrt-plus"
+}

@@ -54,6 +54,11 @@ POSTINST = """#!/bin/sh
 	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd restart
 	[ -x /etc/init.d/qwrt-led ] && /etc/init.d/qwrt-led enable
 	[ -x /etc/init.d/qwrt-led ] && /etc/init.d/qwrt-led restart
+	# AP 模式下把保底地址看门狗拉起来（路由模式下它只是空转）
+	if [ -f /etc/qwrt-plus/ap.active ] && [ -x /etc/init.d/qwrt-ap-wd ]; then
+		/etc/init.d/qwrt-ap-wd enable  >/dev/null 2>&1
+		/etc/init.d/qwrt-ap-wd restart >/dev/null 2>&1
+	fi
 }
 exit 0
 """
@@ -115,7 +120,7 @@ def _tar_gz(members, dirs=None):
 
 
 # 需要可执行位的路径（Windows 上 os.access(X_OK) 不可靠）
-EXEC_RE = re.compile(r"^(etc/(init\.d|hotplug\.d|uci-defaults)/|tools/.*\.sh$)")
+EXEC_RE = re.compile(r"^(etc/(init\.d|hotplug\.d|uci-defaults)/|usr/bin/|tools/.*\.sh$)")
 
 
 def file_mode(rel):

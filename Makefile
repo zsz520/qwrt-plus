@@ -39,11 +39,13 @@ define Package/qwrt-plus/install
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-usb $(1)/etc/init.d/qwrt-usb
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-ap $(1)/etc/init.d/qwrt-ap
+	$(INSTALL_BIN) ./files/etc/init.d/qwrt-ap-wd $(1)/etc/init.d/qwrt-ap-wd
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-wd $(1)/etc/init.d/qwrt-wd
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-led $(1)/etc/init.d/qwrt-led
 
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) ./files/usr/bin/qwrt-watch $(1)/usr/bin/qwrt-watch
+	$(INSTALL_BIN) ./files/usr/bin/qwrt-ap-wd $(1)/usr/bin/qwrt-ap-wd
 	$(INSTALL_BIN) ./files/usr/bin/qwrt-led $(1)/usr/bin/qwrt-led
 
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
@@ -81,6 +83,11 @@ define Package/qwrt-plus/postinst
 	[ -x /etc/init.d/qwrt-wd ] && /etc/init.d/qwrt-wd restart
 	[ -x /etc/init.d/qwrt-led ] && /etc/init.d/qwrt-led enable
 	[ -x /etc/init.d/qwrt-led ] && /etc/init.d/qwrt-led restart
+	# AP 模式下把保底地址看门狗拉起来（路由模式下它只是空转，不留也行）
+	[ -f /etc/qwrt-plus/ap.active ] && [ -x /etc/init.d/qwrt-ap-wd ] && {
+		/etc/init.d/qwrt-ap-wd enable  >/dev/null 2>&1
+		/etc/init.d/qwrt-ap-wd restart >/dev/null 2>&1
+	}
 }
 exit 0
 endef

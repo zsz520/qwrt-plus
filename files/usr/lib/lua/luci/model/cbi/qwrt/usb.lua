@@ -15,8 +15,12 @@ local function sh(cmd)
 end
 
 -- 页面渲染时取一次实时状态（只读）
+-- 与 qwrt-usb 的探测保持一致：先固定顺序，再任意 USB 网卡（如 cdc_ether 的 eth4）
 local dev = sh("for d in rmnet_mhi0.1 wwan0.1 wwan0_1 wwan0 usb0; do "
-	.. "[ -d /sys/class/net/$d ] && { echo $d; break; }; done")
+	.. "[ -d /sys/class/net/$d ] && { echo $d; exit 0; }; done; "
+	.. "for d in /sys/class/net/*; do n=${d##*/}; "
+	.. "case $n in lo|br-*|ath*|wifi*|bond*|dummy*|teql*|ifb*|erspan*|gre*|gretap*|sit*|tunl*|ip6*|soc*) continue;; esac; "
+	.. "r=$(readlink -f $d/device 2>/dev/null); case $r in */usb*) echo $n; exit 0;; esac; done")
 local v4, v6, gw6 = "", "", ""
 if dev ~= "" then
 	v4  = sh("ip -4 addr show " .. dev .. " | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1")
@@ -75,8 +79,9 @@ o.description = T("Creates network.wwan + firewall zone membership and brings it
 o = s:option(Value, "device", T("USB interface", "USB 网卡"))
 o.default = "auto"
 o.rmempty = false
-o.description = T("auto = rmnet_mhi0.1 → wwan0.1 → wwan0_1 → wwan0 → usb0 (same order as the old plugin).",
-	"auto 按 rmnet_mhi0.1 → wwan0.1 → wwan0_1 → wwan0 → usb0 顺序探测（与旧插件一致），也可手填网卡名。")
+o.description = T("auto = MHI/QMI module → wwan0 → usb0 → any other USB NIC "
+	.. "(a USB dongle may show up as eth4, that works too).",
+	"auto = 先找 MHI/QMI 模块 → wwan0 → usb0，再回退到任意 USB 网卡（随身 WiFi 常被识别成 eth4，同样支持）；也可手填网卡名。")
 
 o = s:option(Value, "lan", T("LAN interface", "LAN 接口"))
 o.default = "lan"

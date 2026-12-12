@@ -30,15 +30,43 @@ load_cfg() {
 	config_get      m_wan   usb metric_wan   20
 }
 
+# 判断网卡是否挂在 USB 总线上（RNDIS / cdc_ether / NCM / QMI 都算）
+is_usb_net() {
+	[ -e "/sys/class/net/$1/device" ] || return 1
+	local r
+	r=$(readlink -f "/sys/class/net/$1/device" 2>/dev/null)
+	case "$r" in *"/usb"*) return 0;; esac
+	return 1
+}
+
+# 探测顺序：
+#   1) 手工指定的 device
+#   2) 当前 wwan 正在用、且仍存在的 USB 网卡（插拔时不来回切）
+#   3) 固定优先：MHI/QMI 模块 → wwan0 → usb0
+#   4) 任意 USB 网卡（随身 WiFi 常见 cdc_ether -> eth4）
 find_dev() {
-	local d
-	if [ "$dev_cfg" = "auto" ]; then
-		for d in $AUTO_ORDER; do
-			[ -d "/sys/class/net/$d" ] && { echo "$d"; return 0; }
-		done
+	local d cur
+	if [ "$dev_cfg" != "auto" ] && [ -n "$dev_cfg" ]; then
+		[ -d "/sys/class/net/$dev_cfg" ] && { echo "$dev_cfg"; return 0; }
 		return 1
 	fi
-	[ -d "/sys/class/net/$dev_cfg" ] && { echo "$dev_cfg"; return 0; }
+
+	cur=$(uci -q get network.wwan.device)
+	if [ -n "$cur" ] && [ -d "/sys/class/net/$cur" ] && is_usb_net "$cur"; then
+		echo "$cur"; return 0
+	fi
+
+	for d in $AUTO_ORDER; do
+		[ -d "/sys/class/net/$d" ] && { echo "$d"; return 0; }
+	done
+
+	for d in $(ls /sys/class/net 2>/dev/null); do
+		case "$d" in
+			lo|br-*|ath*|wifi*|bond*|bonding_masters|dummy*|teql*|ifb*|erspan*|gre*|gretap*|sit*|tunl*|ip6*|soc*)
+				continue ;;
+		esac
+		is_usb_net "$d" && { echo "$d"; return 0; }
+	done
 	return 1
 }
 

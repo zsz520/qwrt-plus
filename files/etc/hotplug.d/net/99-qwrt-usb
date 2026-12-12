@@ -1,9 +1,12 @@
 #!/bin/sh
-# USB 网卡插拔后重新应用（等枚举/DHCP 稳定再跑）
+# 任何 USB 网卡（usb0 / wwan0 / cdc_ether 的 eth4 …）插拔后重新应用
 [ -f /etc/config/qwrt-plus ] || exit 0
-[ "$INTERFACE" = "usb0" ] || exit 0
 [ "$(uci -q get qwrt-plus.usb.enabled)" = "1" ] || exit 0
 [ -f /var/run/qwrt-usb.stopped ] && exit 0
+[ -n "$INTERFACE" ] || exit 0
+[ -e "/sys/class/net/$INTERFACE/device" ] || exit 0
+_real=$(readlink -f "/sys/class/net/$INTERFACE/device" 2>/dev/null)
+case "$_real" in *"/usb"*) ;; *) exit 0 ;; esac
 case "$ACTION" in
 	add|remove)
 		( sleep 4; [ -f /var/run/qwrt-usb.stopped ] && exit 0; /etc/init.d/qwrt-usb apply >/dev/null 2>&1 ) &

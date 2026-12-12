@@ -74,7 +74,7 @@ uci commit; /etc/init.d/odhcpd restart
 | 选项 | 默认 | 说明 |
 |---|---|---|
 | `enabled` | 1 | 开 → 建 `wwan` 并拉起；关 → 拆掉并还原 |
-| `device` | `auto` | `auto` 按 `rmnet_mhi0.1 → wwan0.1 → wwan0_1 → wwan0 → usb0` 探测（与旧插件相同），也可手填 |
+| `device` | `auto` | `auto` 先找 `rmnet_mhi0.1 → wwan0.1 → wwan0_1 → wwan0 → usb0`，再回退到**任意 USB 网卡**（随身 WiFi 常被识别成 `eth4`，同样支持）；也可手填 |
 | `lan` | `lan` | 下游接口 |
 | `ipv6` | 1 | 是否把手机的 IPv6 `/64` 中继给 LAN |
 | `usb_priority` | 1 | 1 = USB 优先、有线兜底；0 = 有线优先 |

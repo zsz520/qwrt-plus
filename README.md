@@ -13,6 +13,7 @@ QWRT / OpenWrt 上的一堆「本该有但没有」的小功能，打包成一�
 |---|---|---|---|
 | **USB 网络共享** | 系统 → QWRT 增强 → USB 网络共享 | ✅ 已发布 | 手机插 USB 口即可整网（含有线 + WiFi）上网，并把手机的 IPv6 `/64` 中继给 LAN；USB 优先、有线兜底。可完全替代 `luci-app-modemdata` 的 USB 共享部分 |
 | **WiFi 快捷设置** | 系统 → QWRT 增强 → WiFi 快捷设置 | ✅ 已发布 | 勾选多个 SSID，一次批量改 WiFi 名/密码；「合并为同一名称」一键做 2.4G/5G 合一；开放网络设密码自动升级 WPA2 |
+| **IPv6 中继** | 系统 → QWRT 增强 → IPv6 中继 | ✅ 已发布 | 把任意上游接口的公网 IPv6 前缀中继给 LAN，**不依赖 USB**：有线 WAN、手机、随身 WiFi 都行。上下游都可选，留空自动检测；可还原。替代 `luci-app-ipv6set`（那个插件的 relay 模式实际不通） |
 | **LED 配置** | 系统 → QWRT 增强 → LED 配置 | ✅ 已发布 | 按联网状态驱动状态灯：未联网红灯、联网绿灯；红/绿灯从本机 `/sys/class/leds` 自动枚举，可指定其它灯常灭 |
 | **一键 AP 模式** | 系统 → QWRT 增强 → 一键 AP 模式 | ✅ 已发布 | 上联口桥进 LAN，管理地址交给上级主路由（AC）下发，关本机 DHCP/NAT，一台路由器秒变 AP |
 | 更多 | — | 规划中 | 想到再加，欢迎提 issue |
@@ -106,6 +107,75 @@ uci commit; /etc/init.d/odhcpd restart
 - 保存后默认执行 `wifi reload`（可关），已连接设备会重连
 - **密码不落地**：写入 `/etc/config/wireless` 后，表单里的明文会被立刻清空，不会留在 `/etc/config/qwrt-plus`
 
+
+---
+
+# 模块二·五：IPv6 中继
+
+上游口有公网 IPv6、下游设备却拿不到？这个模块用 odhcpd relay 把上游的
+**RA / DHCPv6 / NDP** 原样转发给 LAN，客户端直接拿到公网地址 ——
+不需要 PD（前缀委派），也不做 NAT66。
+
+**不绑定 USB**：有线 WAN、手机 USB 共享、随身 WiFi、任何已经拿到 IPv6 的接口都能当中继上游。
+
+## 为什么要自己写
+
+厂商自带的 `luci-app-ipv6set` 有三个模式，但它的「DHCPv6 Relay」实际上建立不起上游：
+
+```sh
+# 它写的（前四行都无效）
+uci set network.${wan6zone}.master='1'   # odhcpd 不读 network 段
+uci set network.${wan6zone}.ra='relay'
+uci set network.lan.ra='relay'
+uci set dhcp.lan.ra='relay'              # 只有 dhcp 这几行是对的
+```
+
+`master` / `ra` / `dhcpv6` / `ndp` 是 **odhcpd 的选项，必须写在 `/etc/config/dhcp`**
+（`/etc/init.d/odhcpd` 就 21 行，只 exec，配置由 odhcpd 自己 `uci_load("dhcp")`）。
+写到 `network.<if>` 下永远不会被读到，所以它只让 LAN 侧挂了 relay，上游侧是空的。
+
+## 它做了什么
+
+| 位置 | 改动 |
+|---|---|
+| 上游 `dhcp.<up>` | `master=1`、`ignore=1`、`ra/dhcpv6/ndp=relay` |
+| 下游 `dhcp.<down>` | `ra/dhcpv6/ndp=relay`，去掉 `ra_management` / `ra_slaac` |
+| DNS | 可选 `dnsmasq.filter_aaaa=1`（只解析 IPv4） |
+| 首次启用 | 原始值记到 `/etc/qwrt-plus/v6.orig`，关闭时按它还原 |
+
+**上游自动检测**的顺序（也解释了为什么不能只看「哪个网卡有 IPv6」）：
+
+1. 名字以 `6` 结尾且有公网 IPv6 → `wan6` / `wwan6`
+2. `proto=dhcpv6` 且有公网 IPv6
+3. 其它任意有公网地址的接口
+
+`wwan`（IPv4）和 `wwan6`（IPv6）指向的是同一个 `usb0`，relay 的 master 必须挂在
+**IPv6 那个接口**上，否则 odhcpd 找不到上游的 RA。
+
+## 用法
+
+1. 打开 **系统 → QWRT 增强 → IPv6 中继**，勾「启用 IPv6 中继」
+2. 上游接口留空（自动），或手动选 `wan6` / `wwan6` / 你的有线口
+3. 保存后状态卡会显示上游是否已经拿到公网 IPv6；客户端重新连一下 WiFi 或等一轮 RA 就能拿到地址
+
+命令：
+
+```sh
+/etc/init.d/qwrt-v6relay preview   # 只看要改什么
+/etc/init.d/qwrt-v6relay apply     # 启用 / 刷新
+/etc/init.d/qwrt-v6relay status    # 上游 / 下游 / 各 relay 选项
+/etc/init.d/qwrt-v6relay stop      # 关闭并还原
+```
+
+## 和 USB 共享的关系
+
+USB 共享模块在插上设备时会自己建 `wwan6` 并做中继。两个模块同时开时：
+
+- 上游都指向 `wwan6` → 配置完全一致，幂等，没问题
+- 本模块指向上游 `wan6`、USB 也在中继 → 会有两个 master，状态卡会提示「其它 master」，
+  建议拔掉 USB 或把本模块关掉，避免 LAN 收到两份 RA
+- 拔 USB 时 `qwrt-usb` 会先删 `dhcp.wwan6`，**再看还有没有别的 master**，
+  有就不动 `lan` 的 relay —— 不会把本模块的中继一起打断
 
 ---
 
@@ -275,6 +345,7 @@ qwrt-plus/
 │   ├── etc/init.d/qwrt-usb          USB 共享
 │   ├── etc/init.d/qwrt-ap           一键 AP
 │   ├── etc/init.d/qwrt-ap-wd        AP 保底地址看门狗（常驻）
+│   ├── etc/init.d/qwrt-v6relay      IPv6 中继
 │   ├── etc/init.d/qwrt-wd           USB 网卡 TX 挂死自愈
 │   ├── etc/init.d/qwrt-led          LED 联网指示
 │   ├── etc/hotplug.d/{iface,net}/99-qwrt-usb
@@ -283,7 +354,7 @@ qwrt-plus/
 │   ├── usr/bin/{qwrt-watch,qwrt-ap-wd,qwrt-led}
 │   └── usr/lib/lua/luci/
 │       ├── controller/qwrt.lua                   菜单：系统 → QWRT 增强
-│       └── model/cbi/qwrt/{usb,wifi,ap,led}.lua   四个模块的页面
+│       └── model/cbi/qwrt/{usb,wifi,v6,ap,led}.lua  五个模块的页面
 ├── tools/{mkipk.py,verify.py,install.sh,migrate-from-usbwan.sh}
 └── .github/workflows/release.yml  打 tag → 构建 ipk → 发 Release
 ```
@@ -300,7 +371,8 @@ Actions 用 `tools/mkipk.py` 打出 `qwrt-plus_X.Y.Z-1_all.ipk`，跑 `verify.py
 ## 八、路线图
 
 - [x] USB 网络共享（IPv4 + IPv6 中继 + 主备）
-- [x] WiFi 快捷设置（批量改名/改密码、2.4G/5G 合并）
+- [x] WiFi 快捷设置（批量改名/改密码、2.4G/5G 合并、加密方式可选）
+- [x] IPv6 中继（任意上游 → LAN，替代 ipv6set 的 relay）
 - [x] 一键 AP 模式（上联桥接 + 关闭本机 DHCP/NAT + 保底地址常驻看门狗）
 - [ ] 更多：待定（欢迎开 issue 提需求）
 

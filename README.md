@@ -1,6 +1,12 @@
 # usbwan
 
+[![release](https://img.shields.io/github/v/release/zsz520/usbwan?label=ipk)](https://github.com/zsz520/usbwan/releases)
+[![build](https://github.com/zsz520/usbwan/actions/workflows/release.yml/badge.svg)](https://github.com/zsz520/usbwan/actions/workflows/release.yml)
+[![license](https://img.shields.io/github/license/zsz520/usbwan)](LICENSE)
+
 **给 USB 共享上网的手机配 IPv6，并让 USB 优先、有线兜底。**
+
+LuCI 界面中英双语（跟随 LuCI 语言设置），打 tag 自动构建 ipk 并发布 Release。
 
 OpenWrt / QWRT 插件（LuCI + init.d + hotplug），用来替代 `luci-app-modemdata` 里三个**实际无效**的开关：
 `Enable IPv6 negotiation`、`Enable IPv6 Relay`、`Network Failover`。
@@ -54,26 +60,40 @@ uci commit; /etc/init.d/odhcpd restart
 
 ## 三、安装
 
-### 方式 A：编译成 ipk
+### 方式 A：直接装 Release 里的 ipk（最快）
 
-把本目录放进 OpenWrt 源码 `package/` 下（或 `feeds` 目录），然后：
+到 [Releases](https://github.com/zsz520/usbwan/releases) 下载 `usbwan_<版本>_all.ipk`，传到路由器：
 
 ```sh
-make package/usbwan/compile V=s
-# 产物在 bin/packages/<arch>/base/usbwan_1.0.0-1_all.ipk
-opkg install usbwan_1.0.0-1_all.ipk
+scp usbwan_1.0.0-1_all.ipk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 'opkg install /tmp/usbwan_1.0.0-1_all.ipk'
 ```
 
-### 方式 B：手动安装（无需编译环境）
+依赖只有 `luci-base` 和 `odhcpd-ipv6only`，OpenWrt/QWRT 默认都有；装完自动 `enable` 并 `apply`。
 
-把整个目录传到路由器，执行安装脚本：
+### 方式 B：本地自己打包（无需 SDK、无需交叉编译）
+
+`tools/mkipk.py` 是纯 Python 打包器，把 `files/` 树打成 OpenWrt 22.03+ 的 ipk 格式：
+
+```sh
+python3 tools/mkipk.py            # 版本默认 1.0.0-1
+python3 tools/mkipk.py 1.2.3-1    # 指定版本
+python3 tools/verify.py           # 校验结构
+# 产物：dist/usbwan_1.2.3-1_all.ipk
+```
+
+### 方式 C：走 OpenWrt 源码编译
+
+把本目录放进 `package/`，然后 `make package/usbwan/compile V=s`，产物在 `bin/packages/<arch>/base/`。
+
+### 方式 D：手动铺文件（连 opkg 都不想用）
 
 ```sh
 scp -r usbwan root@192.168.1.1:/tmp/
 ssh root@192.168.1.1 'sh /tmp/usbwan/tools/install.sh'
 ```
 
-安装完成后菜单在 **网络 → USB Sharing (IPv6)**。
+安装完成后菜单在 **网络 → USB 共享（IPv6）**（英文界面下为 `Network → USB Sharing (IPv6)`）。
 
 > 注意：请到 `网络 → USB 移动数据（modemdata）` 页面把 `Enable IPv6 negotiation` 和 `Enable IPv6 Relay` 两个勾**去掉**，
 > 否则它会在每次应用时覆盖 `/etc/config/network`。
@@ -132,7 +152,38 @@ ping -6 2400:3200::1                           # 阿里 IPv6 DNS
 - 与 `luci-app-modemdata` 共存：关闭它那两个 IPv6 勾即可，其余功能不受影响。
 - 已在 **QWRT 25.12.2 (r48212)** + 小米 15 Pro(Android, RNDIS) 实测：LAN 客户端获得 `2408:.../64`，`ping 2400:3200::1` 0% 丢包，`https://ipv6.baidu.com` 200。
 
-## 八、卸载
+## 八、仓库结构与自动发布
+
+```text
+usbwan/
+├── Makefile                      OpenWrt 包定义（走 feed 编译时用）
+├── files/                        实际安装到路由器的文件树
+│   ├── etc/config/usbwan                     配置
+│   ├── etc/init.d/usbwan                     服务
+│   ├── etc/hotplug.d/iface/99-usbwan         wwan 状态变化自愈
+│   ├── etc/hotplug.d/net/99-usbwan           usb0 插拔重应用
+│   ├── etc/uci-defaults/90-usbwan
+│   └── usr/lib/lua/luci/{controller,model/cbi}/usbwan.lua
+├── tools/
+│   ├── mkipk.py                  纯 Python 打 ipk（不需要 SDK/工具链）
+│   ├── verify.py                 ipk 结构校验
+│   └── install.sh                裸铺文件安装
+└── .github/workflows/release.yml 打 tag → 构建 → 发布 Release
+```
+
+发布新版本：
+
+```sh
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+Actions 在 `ubuntu-latest` 上用 `tools/mkipk.py` 打出 `usbwan_1.0.1-1_all.ipk`，跑 `verify.py` 校验，
+然后以 tag 建 Release 并附加该 ipk。也可以在 Actions 页面手动 `Run workflow`，只产出 artifact 不建 Release。
+
+界面语言：插件按 LuCI 当前语言自动切换中英文（`zh*` 显示中文），不依赖 `.lmo` 翻译文件。
+
+## 九、卸载
 
 ```sh
 opkg remove usbwan          # 走 ipk 安装

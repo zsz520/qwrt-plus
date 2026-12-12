@@ -80,7 +80,6 @@ for _, it in ipairs(list) do
 	local o = s:option(Flag, "sel_" .. it.name, label)
 	o.default = 0
 	o.rmempty = true
-	o.optional = true
 end
 
 local s2 = m:section(TypedSection, "wifi", T("What to change", "修改内容"))
@@ -89,7 +88,6 @@ s2.addremove = false
 
 local ssid = s2:option(Value, "ssid", T("New SSID (WiFi name)", "新的 WiFi 名称"))
 ssid.rmempty = true
-ssid.optional = true
 ssid.datatype = "maxlength(32)"
 ssid.description = T("Leave empty to keep current names (unless merging).",
 	"留空表示不改名；勾了「合并」时留空会把勾选项统一成第一个的名字。")
@@ -97,20 +95,17 @@ ssid.description = T("Leave empty to keep current names (unless merging).",
 local key = s2:option(Value, "password", T("New password", "新的 WiFi 密码"))
 key.password = true
 key.rmempty = true
-key.optional = true
 key.datatype = "minlength(8)"
 key.description = T("At least 8 characters. Open networks are upgraded to WPA2-PSK automatically.",
 	"至少 8 位；原本是开放网络的，设密码后会自动升级为 WPA2-PSK。")
 
 local merge = s2:option(Flag, "merge", T("Merge to one name", "合并为同一名称"))
 merge.default = 0
-merge.optional = true
 merge.description = T("All ticked SSIDs share one name (2.4G/5G unification).",
 	"勾选项统一成同一个 WiFi 名，适合手动做 2.4G/5G 合一。")
 
 local reapply = s2:option(Flag, "reapply", T("Reload WiFi after saving", "保存后立即重载 WiFi"))
 reapply.default = 1
-reapply.optional = true
 reapply.description = T("Runs “wifi reload”. Connected clients will reconnect.",
 	"执行 wifi reload，已连接的设备会重新连接。")
 

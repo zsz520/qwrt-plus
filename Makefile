@@ -1,73 +1,74 @@
 include $(TOPDIR)/rules.mk
 
-PKG_NAME:=usbwan
-PKG_VERSION:=1.1.0
+PKG_NAME:=qwrt-plus
+PKG_VERSION:=2.0.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=zsz520 <zsz520@users.noreply.github.com>
 
 include $(INCLUDE_DIR)/package.mk
 
-define Package/usbwan
+define Package/qwrt-plus
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=USB tethering: WAN + IPv6 relay + USB-first routing
+  TITLE:=QWRT Plus - USB tethering, WiFi quick setup
   DEPENDS:=+luci-base +odhcpd-ipv6only
   PKGARCH:=all
 endef
 
-define Package/usbwan/description
-  Hand out the IPv6 prefix that an Android/iPhone USB-tethered phone
-  announces over RA to LAN clients, by running odhcpd in relay mode.
-  Also implements USB-first / wired-fallback default-route priority.
-  Replaces the non-functional "Enable IPv6 negotiation",
-  "Enable IPv6 Relay" and "Network Failover" options of
-  luci-app-modemdata on QWRT/OpenWrt.
+define Package/qwrt-plus/description
+  A small toolkit for QWRT/OpenWrt:
+   * USB Tethering: creates the USB-tethered WAN (network.wwan + firewall zone),
+     relays the phone's IPv6 /64 to LAN clients via odhcpd, and prefers USB over
+     the wired WAN. Replaces luci-app-modemdata's broken IPv6/Failover switches.
+   * WiFi Quick Setup: change SSID and password of several SSIDs at once, with a
+     merge switch to unify 2.4G/5G names.
 endef
 
 define Build/Compile
 endef
 
-define Package/usbwan/conffiles
-/etc/config/usbwan
+define Package/qwrt-plus/conffiles
+/etc/config/qwrt-plus
 endef
 
-define Package/usbwan/install
+define Package/qwrt-plus/install
 	$(INSTALL_DIR) $(1)/etc/config
-	$(INSTALL_CONF) ./files/etc/config/usbwan $(1)/etc/config/usbwan
+	$(INSTALL_CONF) ./files/etc/config/qwrt-plus $(1)/etc/config/qwrt-plus
 
 	$(INSTALL_DIR) $(1)/etc/init.d
-	$(INSTALL_BIN) ./files/etc/init.d/usbwan $(1)/etc/init.d/usbwan
+	$(INSTALL_BIN) ./files/etc/init.d/qwrt-usb $(1)/etc/init.d/qwrt-usb
 
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
-	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/99-usbwan $(1)/etc/hotplug.d/iface/99-usbwan
+	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/99-qwrt-usb $(1)/etc/hotplug.d/iface/99-qwrt-usb
 
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/net
-	$(INSTALL_BIN) ./files/etc/hotplug.d/net/99-usbwan $(1)/etc/hotplug.d/net/99-usbwan
+	$(INSTALL_BIN) ./files/etc/hotplug.d/net/99-qwrt-usb $(1)/etc/hotplug.d/net/99-qwrt-usb
 
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
-	$(INSTALL_BIN) ./files/etc/uci-defaults/90-usbwan $(1)/etc/uci-defaults/90-usbwan
+	$(INSTALL_BIN) ./files/etc/uci-defaults/90-qwrt-plus $(1)/etc/uci-defaults/90-qwrt-plus
 
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/controller
-	$(INSTALL_DATA) ./files/usr/lib/lua/luci/controller/usbwan.lua $(1)/usr/lib/lua/luci/controller/usbwan.lua
+	$(INSTALL_DATA) ./files/usr/lib/lua/luci/controller/qwrt.lua $(1)/usr/lib/lua/luci/controller/qwrt.lua
 
-	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/model/cbi
-	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/usbwan.lua $(1)/usr/lib/lua/luci/model/cbi/usbwan.lua
+	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/model/cbi/qwrt
+	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/usb.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/usb.lua
+	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua
 endef
 
-define Package/usbwan/postinst
+define Package/qwrt-plus/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
-	/etc/init.d/usbwan enable
-	/etc/init.d/usbwan apply
+	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb enable
+	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply
 }
 exit 0
 endef
 
-define Package/usbwan/prerm
+define Package/qwrt-plus/prerm
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/usbwan stop
+[ -n "$${IPKG_INSTROOT}" ] || [ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb stop
 exit 0
 endef
 
-$(eval $(call BuildPackage,usbwan))
+$(eval $(call BuildPackage,qwrt-plus))

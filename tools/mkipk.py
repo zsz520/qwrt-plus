@@ -20,18 +20,18 @@ import tarfile
 import gzip
 import time
 
-NAME = "usbwan"
-DEFAULT_VERSION = "1.1.0-1"
+NAME = "qwrt-plus"
+DEFAULT_VERSION = "2.0.0-1"
 ARCH = "all"
 MAINTAINER = "zsz520 <zsz520@users.noreply.github.com>"
 DEPENDS = "luci-base, odhcpd-ipv6only"
 SECTION = "net"
-DESCRIPTION_SHORT = "USB tethering: WAN + IPv6 relay + USB-first routing"
+DESCRIPTION_SHORT = "QWRT Plus: USB tethering (IPv4/IPv6) + WiFi quick setup"
 DESCRIPTION_LONG = (
-    "Creates and maintains the USB-tethered WAN (network.wwan + firewall zone), "
-    "hands the IPv6 prefix announced by the phone over RA down to LAN clients via "
-    "odhcpd relay, and implements USB-first / wired-fallback route priority. "
-    "Drop-in replacement for the USB tethering part of luci-app-modemdata."
+    "USB tethering: creates network.wwan + firewall zone, relays the phone's IPv6 "
+    "/64 to LAN clients via odhcpd relay, prefers USB over the wired WAN. "
+    "WiFi quick setup: change SSID/password of several SSIDs at once with a merge "
+    "switch for 2.4G/5G unification."
 )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,18 +43,18 @@ EPOCH = 1765000000
 
 POSTINST = """#!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] || {
-	/etc/init.d/usbwan enable
-	/etc/init.d/usbwan apply >/dev/null 2>&1
+	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb enable
+	[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply >/dev/null 2>&1
 }
 exit 0
 """
 
 PRERM = """#!/bin/sh
-[ -n "${IPKG_INSTROOT}" ] || /etc/init.d/usbwan stop >/dev/null 2>&1
+[ -n "${IPKG_INSTROOT}" ] || [ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb stop >/dev/null 2>&1
 exit 0
 """
 
-CONFFILES = "/etc/config/usbwan\n"
+CONFFILES = "/etc/config/qwrt-plus\n"
 
 
 def _norm(info):
@@ -67,8 +67,8 @@ def _norm(info):
     return info
 
 
-def _tar_gz(members):
-    """members: list of (arcname, bytes, mode). Returns gzip-compressed tar bytes."""
+def _tar_gz(members, dirs=None):
+    """members: list of (arcname, bytes, mode). dirs: list of dir paths without leading ./"""
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.GNU_FORMAT) as tf:
         root = tarfile.TarInfo(".")
@@ -78,6 +78,14 @@ def _tar_gz(members):
         root.uname = root.gname = "root"
         root.mtime = EPOCH
         tf.addfile(root)
+        for d in (dirs or []):
+            di = tarfile.TarInfo("./" + d)
+            di.type = tarfile.DIRTYPE
+            di.mode = 0o755
+            di.uid = di.gid = 0
+            di.uname = di.gname = "root"
+            di.mtime = EPOCH
+            tf.addfile(di)
         for arcname, data, mode in members:
             ti = tarfile.TarInfo(arcname)
             ti.size = len(data)
@@ -103,8 +111,12 @@ def file_mode(rel):
 def build_data():
     members = []
     total = 0
+    dirs = []
     for dirpath, dirnames, filenames in os.walk(FILES):
         dirnames.sort()
+        rel_dir = os.path.relpath(dirpath, FILES).replace(os.sep, "/")
+        if rel_dir != ".":
+            dirs.append(rel_dir)
         for fn in sorted(filenames):
             full = os.path.join(dirpath, fn)
             rel = os.path.relpath(full, FILES).replace(os.sep, "/")
@@ -112,7 +124,7 @@ def build_data():
                 data = f.read()
             total += len(data)
             members.append(("./" + rel, data, file_mode(rel)))
-    return _tar_gz(members), max(1, (total + 1023) // 1024)
+    return _tar_gz(members, sorted(dirs)), max(1, (total + 1023) // 1024)
 
 
 def _wrap(text, width=78):

@@ -1,0 +1,11 @@
+#!/bin/sh
+# wwan 状态变化后重新应用；服务被显式 stop/disable 时不抢
+[ -f /etc/config/qwrt-plus ] || exit 0
+[ "$INTERFACE" = "wwan" ] || exit 0
+[ "$(uci -q get qwrt-plus.usb.enabled)" = "1" ] || exit 0
+[ -f /var/run/qwrt-usb.stopped ] && exit 0
+case "$ACTION" in
+	ifup|ifdown|ifupdate)
+		( sleep 3; [ -f /var/run/qwrt-usb.stopped ] && exit 0; /etc/init.d/qwrt-usb apply >/dev/null 2>&1 ) &
+		;;
+esac

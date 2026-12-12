@@ -7,7 +7,7 @@ local function T(en, cn)
 	return zh and cn or en
 end
 
-m = Map("usbwan",
+m = Map("qwrt-plus",
 	T("USB Tethering", "USB 网络共享"),
 	T("Creates and maintains the USB-tethered WAN (IPv4) and hands its IPv6 /64 down to LAN "
 		.. "clients via odhcpd relay. Also prefers USB over the wired WAN. "
@@ -15,7 +15,7 @@ m = Map("usbwan",
 	  "自动创建并维护手机 USB 共享的 WAN（IPv4），同时把它的 IPv6 /64 通过 odhcpd relay 中继给 LAN，"
 		.. "并让 USB 优先、有线兜底。可完全替代 luci-app-modemdata 的 USB 共享功能。"))
 
-s = m:section(NamedSection, "settings", "settings", T("Settings", "设置"))
+s = m:section(NamedSection, "usb", "usb", T("USB tethering settings", "USB 共享设置"))
 s.anonymous = true
 s.addremove = false
 
@@ -54,7 +54,7 @@ o.description = T("Larger = lower priority. USB stays at metric 0.",
 	"数值越大优先级越低；USB 侧保持 metric 0，因此有 USB 时必然优先。")
 
 m.on_after_commit = function()
-	luci.sys.call("/etc/init.d/usbwan apply >/dev/null 2>&1")
+	luci.sys.call("/etc/init.d/qwrt-usb apply >/dev/null 2>&1")
 end
 
 return m

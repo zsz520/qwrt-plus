@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# usbwan - USB 网络共享（可完全替代 luci-app-modemdata 的 USB 共享功能）
+# qwrt-usb - QWRT 增强 · USB 网络共享（可完全替代 luci-app-modemdata 的 USB 共享功能）
 #   IPv4: 创建 wwan(dhcp) + 加入 wan 防火墙区 + ifup
 #   IPv6: accept_ra + wwan6(proto none) + odhcpd relay
 #   优先级: USB 优先、有线兜底
@@ -13,21 +13,21 @@ EXTRA_HELP="	apply		重新应用配置
 	teardown	拆除 wwan/wwan6 并还原 odhcpd
 	status		查看当前状态"
 
-CONF="usbwan"
-LOCK=/var/run/usbwan.lock
-STOPPED=/var/run/usbwan.stopped
+CONF="qwrt-plus"
+LOCK=/var/run/qwrt-usb.lock
+STOPPED=/var/run/qwrt-usb.stopped
 
 # 与旧插件一致的网卡探测顺序
 AUTO_ORDER="rmnet_mhi0.1 wwan0.1 wwan0_1 wwan0 usb0"
 
 load_cfg() {
 	config_load "$CONF"
-	config_get_bool enabled settings enabled      1
-	config_get      dev_cfg settings device       "auto"
-	config_get      lan_if  settings lan          "lan"
-	config_get_bool ipv6    settings ipv6         1
-	config_get_bool usbpri  settings usb_priority 1
-	config_get      m_wan   settings metric_wan   20
+	config_get_bool enabled usb enabled      1
+	config_get      dev_cfg usb device       "auto"
+	config_get      lan_if  usb lan          "lan"
+	config_get_bool ipv6    usb ipv6         1
+	config_get_bool usbpri  usb usb_priority 1
+	config_get      m_wan   usb metric_wan   20
 }
 
 find_dev() {
@@ -61,7 +61,7 @@ zone_add() {
 	cur=$(uci -q get "firewall.@zone[$idx].network")
 	case " $cur " in *" $want "*) return 1;; esac
 	uci set "firewall.@zone[$idx].network=$cur $want"
-	logger -t usbwan "firewall wan 区加入 $want"
+	logger -t qwrt-usb "firewall wan 区加入 $want"
 	return 0
 }
 
@@ -75,7 +75,7 @@ zone_del() {
 		[ "$tok" = "$want" ] || out="$out $tok"
 	done
 	uci set "firewall.@zone[$idx].network=$(echo "$out" | sed 's/^ *//')"
-	logger -t usbwan "firewall wan 区移除 $want"
+	logger -t qwrt-usb "firewall wan 区移除 $want"
 	return 0
 }
 
@@ -88,7 +88,7 @@ ensure_ipv4() {
 		uci set network.wwan.proto="dhcp"
 		uci -q delete network.wwan.ifname
 		ch=1
-		logger -t usbwan "创建/更新 wwan ($DEV, dhcp)"
+		logger -t qwrt-usb "创建/更新 wwan ($DEV, dhcp)"
 	fi
 	zone_add "$(zone_idx)" wwan && { uci commit firewall; ch=1; FWCH=1; }
 	[ "$ch" = "1" ] && uci commit network
@@ -103,7 +103,7 @@ ensure_ipv6() {
 		uci set network.wwan6.device="$DEV"
 		uci set network.wwan6.proto="none"
 		ch=1
-		logger -t usbwan "创建 wwan6 ($DEV, proto none)"
+		logger -t qwrt-usb "创建 wwan6 ($DEV, proto none)"
 	fi
 	[ "$(uci -q get dhcp.wwan6.interface)" = "wwan6" ] || { uci set dhcp.wwan6=dhcp; uci set dhcp.wwan6.interface="wwan6"; ch=1; }
 	[ "$(uci -q get dhcp.wwan6.master)"    = "1" ]     || { uci set dhcp.wwan6.master="1"; ch=1; }
@@ -117,7 +117,7 @@ ensure_ipv6() {
 		uci commit dhcp
 		uci commit network
 		/etc/init.d/odhcpd restart >/dev/null 2>&1
-		logger -t usbwan "odhcpd 切换为 relay（lan←wwan6）"
+		logger -t qwrt-usb "odhcpd 切换为 relay（lan←wwan6）"
 	fi
 	zone_add "$(zone_idx)" wwan6 && { uci commit firewall; FWCH=1; }
 	return 0
@@ -131,7 +131,7 @@ teardown_ipv6() {
 		uci -q delete dhcp.wwan6
 		uci commit dhcp
 		/etc/init.d/odhcpd restart >/dev/null 2>&1
-		logger -t usbwan "lan 恢复 RA/DHCPv6 server"
+		logger -t qwrt-usb "lan 恢复 RA/DHCPv6 server"
 	fi
 	ifdown wwan6 >/dev/null 2>&1
 	uci -q delete network.wwan6
@@ -143,14 +143,14 @@ teardown_ipv6() {
 apply_body() {
 	load_cfg
 	if [ "$enabled" != "1" ]; then
-		logger -t usbwan "已禁用 → 执行拆除"
+		logger -t qwrt-usb "已禁用 → 执行拆除"
 		teardown_body
 		return 0
 	fi
 
 	DEV=$(find_dev)
 	if [ -z "$DEV" ]; then
-		logger -t usbwan "未发现 USB 网卡（$dev_cfg），IPv6 中继回退"
+		logger -t qwrt-usb "未发现 USB 网卡（$dev_cfg），IPv6 中继回退"
 		teardown_ipv6
 		return 0
 	fi
@@ -171,14 +171,14 @@ apply_body() {
 			uci set network.wan.metric="$m_wan"
 			uci commit network
 			ifup wan >/dev/null 2>&1
-			logger -t usbwan "有线 wan metric=$m_wan（USB 优先）"
+			logger -t qwrt-usb "有线 wan metric=$m_wan（USB 优先）"
 		fi
 	fi
 
 	ubus call network.interface.wwan status 2>/dev/null | grep -q '"up": true' || ifup wwan >/dev/null 2>&1
 
 	[ "$FWCH" = "1" ] && /etc/init.d/firewall reload >/dev/null 2>&1
-	logger -t usbwan "apply 完成：dev=$DEV ipv6=$ipv6 usb_priority=$usbpri"
+	logger -t qwrt-usb "apply 完成：dev=$DEV ipv6=$ipv6 usb_priority=$usbpri"
 	return 0
 }
 
@@ -191,14 +191,14 @@ teardown_body() {
 	uci commit network
 	teardown_ipv6
 	[ "$FWCH" = "1" ] && /etc/init.d/firewall reload >/dev/null 2>&1
-	logger -t usbwan "已拆除 wwan/wwan6"
+	logger -t qwrt-usb "已拆除 wwan/wwan6"
 	return 0
 }
 
 locked() { mkdir "$LOCK" 2>/dev/null; }
 
 apply() {
-	locked || { logger -t usbwan "忙，跳过本次 apply"; return 0; }
+	locked || { logger -t qwrt-usb "忙，跳过本次 apply"; return 0; }
 	load_cfg
 	if [ "$enabled" = "1" ]; then
 		rm -f "$STOPPED"
@@ -212,7 +212,7 @@ apply() {
 }
 
 teardown() {
-	locked || { logger -t usbwan "忙，跳过本次拆除"; return 0; }
+	locked || { logger -t qwrt-usb "忙，跳过本次拆除"; return 0; }
 	teardown_body
 	touch "$STOPPED"
 	rmdir "$LOCK" 2>/dev/null

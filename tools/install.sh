@@ -5,16 +5,17 @@ set -e
 SRC="$(cd "$(dirname "$0")/.." && pwd)/files"
 
 install -d /etc/config /etc/init.d /etc/hotplug.d/iface /etc/hotplug.d/net /etc/uci-defaults
-install -d /usr/lib/lua/luci/controller /usr/lib/lua/luci/model/cbi
+install -d /usr/lib/lua/luci/controller /usr/lib/lua/luci/model/cbi/qwrt
 
-install -m 644 "$SRC/etc/config/usbwan"                          /etc/config/usbwan
-install -m 755 "$SRC/etc/init.d/usbwan"                          /etc/init.d/usbwan
-install -m 755 "$SRC/etc/hotplug.d/iface/99-usbwan"              /etc/hotplug.d/iface/99-usbwan
-install -m 755 "$SRC/etc/hotplug.d/net/99-usbwan"                /etc/hotplug.d/net/99-usbwan
-install -m 644 "$SRC/usr/lib/lua/luci/controller/usbwan.lua"     /usr/lib/lua/luci/controller/usbwan.lua
-install -m 644 "$SRC/usr/lib/lua/luci/model/cbi/usbwan.lua"      /usr/lib/lua/luci/model/cbi/usbwan.lua
+install -m 644 "$SRC/etc/config/qwrt-plus"                       /etc/config/qwrt-plus
+install -m 755 "$SRC/etc/init.d/qwrt-usb"                        /etc/init.d/qwrt-usb
+install -m 755 "$SRC/etc/hotplug.d/iface/99-qwrt-usb"            /etc/hotplug.d/iface/99-qwrt-usb
+install -m 755 "$SRC/etc/hotplug.d/net/99-qwrt-usb"              /etc/hotplug.d/net/99-qwrt-usb
+install -m 644 "$SRC/usr/lib/lua/luci/controller/qwrt.lua"       /usr/lib/lua/luci/controller/qwrt.lua
+install -m 644 "$SRC/usr/lib/lua/luci/model/cbi/qwrt/usb.lua"    /usr/lib/lua/luci/model/cbi/qwrt/usb.lua
+install -m 644 "$SRC/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua"   /usr/lib/lua/luci/model/cbi/qwrt/wifi.lua
 
-sh -n /etc/init.d/usbwan
-/etc/init.d/usbwan enable
-/etc/init.d/usbwan apply
-echo "installed. menu: 网络 -> USB Sharing (IPv6)"
+sh -n /etc/init.d/qwrt-usb
+/etc/init.d/qwrt-usb enable
+/etc/init.d/qwrt-usb apply
+echo "installed. menu: 网络 -> QWRT 增强"

@@ -1,0 +1,6 @@
+#!/bin/sh
+# 首次安装：开启服务并应用一次（设备未插入时会自动回退，安全）
+[ -f /etc/config/qwrt-plus ] || exit 0
+[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb enable
+[ -x /etc/init.d/qwrt-usb ] && /etc/init.d/qwrt-usb apply >/dev/null 2>&1
+exit 0

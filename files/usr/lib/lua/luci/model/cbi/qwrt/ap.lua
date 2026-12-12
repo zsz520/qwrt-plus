@@ -31,7 +31,10 @@ st.addremove = false
 local live = st:option(DummyValue, "_live", "")
 live.rawhtml = true
 live.cfgvalue = function()
-	return card(T("Running mode", "运行模式"), {
+	local rows = {
+		{ group = T("Running mode", "运行模式") },
+		{ T("Mode", "模式"), pill(is_ap and T("AP mode", "AP 模式") or T("Router", "路由模式"),
+			is_ap and "warn" or "ok") },
 		{ T("br-lan address", "br-lan 地址"), esc(addr ~= "" and addr or T("(none)", "（无）")) },
 		{ T("Uplink", "上联口"), esc(uplink) .. " "
 			.. pill(carrier and T("link up", "已连通") or T("no link", "未连通"), carrier and "ok" or "bad") },
@@ -41,7 +44,9 @@ live.cfgvalue = function()
 		{ T("Local DHCP", "本机 DHCP"), dhcp_on and T("on", "开启") or T("off (AP mode)", "关闭（AP 模式）") },
 		{ T("odhcpd", "odhcpd"), odhcpd and T("running", "运行中") or T("disabled", "已停用") },
 		{ T("Backup", "备份"), esc(backup ~= "" and backup or T("none", "无")) },
-	}, pill(is_ap and T("AP mode", "AP 模式") or T("Router", "路由模式"), is_ap and "warn" or "ok"))
+	}
+
+	return card(rows)
 end
 
 s = m:section(NamedSection, "ap", "ap", T("Settings", "设置"))

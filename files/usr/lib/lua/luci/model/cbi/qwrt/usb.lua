@@ -31,12 +31,12 @@ if dev ~= "" then
 		.. "echo \"usb3port=$(for r in /sys/bus/usb/devices/usb*; do s=$(cat $r/speed 2>/dev/null); "
 		.. "case $s in 5000|10000|20000) echo 1; exit 0;; esac; done)\"; "
 		.. "echo \"v4=$(ip -4 addr show $d 2>/dev/null | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1)\"; "
-		.. "echo \"gw4=$(ip route show default 2>/dev/null | grep -m1 ' dev $d ' | sed 's/.*via \\([0-9.]*\\).*/\\1/')\"; "
+		.. "echo \"gw4=$(ip route show default dev $d 2>/dev/null | sed -n 's/.*via \\([0-9.]*\\).*/\\1/p' | head -1)\"; "
 		.. "echo \"v6=$(ip -6 addr show $d 2>/dev/null | grep -m1 'scope global' | sed 's/.*inet6 //;s/ .*//')\"; "
-		.. "echo \"gw6=$(ip -6 route show default 2>/dev/null | grep -m1 ' dev $d ' | sed 's/.*via \\([0-9a-f:]*\\).*/\\1/')\"; "
+		.. "echo \"gw6=$(ip -6 route show default dev $d 2>/dev/null | sed -n 's/.*via \\([0-9a-f:]*\\).*/\\1/p' | head -1)\"; "
 		.. "echo \"wwan=$(ubus call network.interface.wwan status 2>/dev/null | grep -q '\\\"up\\\": true' && echo up || echo down)\"; "
 		.. "echo \"uptime=$(ubus call network.interface.wwan status 2>/dev/null | sed -n 's/.*\\\"uptime\\\": \\([0-9]*\\).*/\\1/p' | head -1)\"; "
-		.. "echo \"metric=$(ip route show default 2>/dev/null | grep -m1 ' dev $d ' | sed -n 's/.*metric \\([0-9]*\\).*/\\1/p')\"; "
+		.. "echo \"metric=$(ip route show default dev $d 2>/dev/null | sed -n 's/.*metric \\([0-9]*\\).*/\\1/p' | head -1)\"; "
 		.. "echo \"zone=$(uci -q get firewall.@zone[1].network)\"; "
 		.. "echo \"ra=$(uci -q get dhcp.lan.ra)\"; "
 		.. "echo \"mode=$(uci -q get qwrt-plus.usb.device)\"; "
@@ -108,7 +108,9 @@ live.cfgvalue = function()
 	end
 
 	local link_ok = (info.carrier == "1")
-	local dev_card = card(T("USB device", "USB 设备"), {
+
+	local rows = {
+		{ group = T("USB device", "USB 设备") },
 		{ T("Interface", "网卡"), esc(dev) },
 		{ T("Driver", "驱动"), esc(info.drv ~= "" and info.drv or "-") },
 		{ T("Model", "型号"), esc(info.prod ~= "" and info.prod or "-") },
@@ -122,23 +124,24 @@ live.cfgvalue = function()
 		{ "MTU", esc(info.mtu ~= "" and info.mtu or "-") },
 		{ T("Selection", "选择方式"), (info.mode == "auto")
 			and T("auto (detected)", "自动探测") or T("manual", "手动指定") },
-	}, pill((link_ok and T("link up", "已连通") or T("no link", "未连通"))
-		.. " · " .. esc(info.state ~= "" and info.state or "-"), link_ok and "ok" or "bad"))
+		{ T("Link state", "链路状态"), pill((link_ok and T("link up", "已连通") or T("no link", "未连通"))
+			.. " · " .. esc(info.state ~= "" and info.state or "-"), link_ok and "ok" or "bad") },
 
-	local net_card = card(T("Network", "网络状态"), {
+		{ group = T("Network", "网络状态") },
 		{ T("IPv4", "IPv4"), esc(info.v4 ~= "" and info.v4 or T("(waiting for DHCP)", "（等待 DHCP）")) },
 		{ T("IPv4 gw", "IPv4 网关"), esc(info.gw4 ~= "" and info.gw4 or "-") },
 		{ T("IPv6", "IPv6"), esc(info.v6 ~= "" and info.v6 or T("(none)", "（无）")) },
 		{ T("IPv6 gw", "IPv6 网关"), esc(info.gw6 ~= "" and info.gw6 or "-") },
 		{ T("Uptime", "运行时长"), esc(uptime_s) },
-		{ T("Route metric", "路由 metric"), esc(info.metric ~= "" and info.metric or "-") },
+		{ T("Route metric", "路由 metric"), esc(info.metric ~= "" and info.metric or "0") },
 		{ T("IPv6 relay", "IPv6 中继"), (info.ra == "relay") and T("on", "已开启") or T("off", "关闭") },
 		{ T("Firewall zone", "防火墙 wan 区"), esc(info.zone ~= "" and info.zone or "-") },
 		{ T("AP mode", "AP 模式"), (info.ap == "on") and T("on", "已开启") or T("off", "关闭") },
-	}, pill((info.wwan == "up") and T("wwan up", "wwan 已上线") or T("wwan down", "wwan 未上线"),
-		(info.wwan == "up") and "ok" or "bad"))
+		{ T("wwan state", "wwan 状态"), pill((info.wwan == "up") and T("up", "已上线")
+			or T("down", "未上线"), (info.wwan == "up") and "ok" or "bad") },
+	}
 
-	return dev_card .. net_card
+	return card(rows)
 end
 
 s = m:section(NamedSection, "usb", "usb", T("Settings", "设置"))

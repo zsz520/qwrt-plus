@@ -1,5 +1,7 @@
 -- qwrt/ui.lua - QWRT 增强 · 三个页面共用的排版工具
--- 目标：状态卡片、字段行、标签、提示、代码块在三页里完全一致
+-- 只用 table + 行内间距，不依赖 flex/grid：
+--   LuCI 各主题会对外层容器设 display，flex/grid 子项在部分主题下会被压成一行，
+--   table 的列宽由内容决定，跨主题稳定。
 local M = {}
 
 local i18n = require "luci.i18n"
@@ -21,7 +23,7 @@ function M.sh(cmd)
 	return (r:gsub("%s+$", ""))
 end
 
--- 颜色都取中间调，浅色/深色主题下都能读
+-- 颜色取中间调，浅色/深色主题都能读
 local KIND = {
 	ok    = "#2fa84f",
 	bad   = "#e05252",
@@ -29,7 +31,6 @@ local KIND = {
 	muted = nil,
 }
 
--- 状态徽标
 function M.pill(text, kind)
 	local c = KIND[kind or "muted"]
 	local style = "display:inline-block;padding:0 8px;border-radius:9px;font-size:86%;"
@@ -40,36 +41,54 @@ function M.pill(text, kind)
 	return "<span style=\"" .. style .. "\">" .. text .. "</span>"
 end
 
--- 一行 标签 + 值
-function M.row(k, v)
-	return "<div style=\"display:flex;gap:10px;padding:1px 0;line-height:1.6\">"
-		.. "<span style=\"flex:0 0 104px;opacity:.6;white-space:nowrap\">" .. k .. "</span>"
-		.. "<span style=\"flex:1 1 auto;min-width:0;word-break:break-all\">" .. v .. "</span></div>"
-end
-
--- 状态卡片：title 可带右侧徽标，rows = { {标签, 值}, ... }
-function M.card(title, rows, badge)
-	local head = "<div style=\"display:flex;align-items:center;gap:8px;font-size:94%;font-weight:600;"
-		.. "opacity:.85;margin:0 0 5px;padding-bottom:4px;"
-		.. "border-bottom:1px solid rgba(128,128,128,.28)\"><span>" .. title .. "</span>"
-	if badge and badge ~= "" then
-		head = head .. "<span style=\"margin-left:auto\">" .. badge .. "</span>"
-	end
-	head = head .. "</div>"
-
-	local body = ""
-	for _, r in ipairs(rows or {}) do
-		body = body .. M.row(r[1], r[2])
+-- 状态卡片：rows = { {标签, 值}, ..., { group = "分组标题" }, ... }
+-- 整个表格只用一个 <table>，分组标题做成整行，因此不会被外层容器的
+-- display:flex/grid 拆成两列（这是之前两张卡片被挤到一行的原因）。
+function M.card(rows, title)
+	local out = ""
+	if title and title ~= "" then
+		out = out .. "<div style=\"font-weight:600;font-size:94%;opacity:.85;margin:0 0 4px\">"
+			.. title .. "</div>"
 	end
 
-	return "<div style=\"margin:0 0 14px\">" .. head
-		.. "<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr));"
-		.. "column-gap:28px\">" .. body .. "</div></div>"
+	out = out .. "<div style=\"overflow-x:auto\"><table style=\"width:auto;border-collapse:collapse;"
+		.. "font-size:93%;line-height:1.65\">"
+
+	local i = 1
+	while i <= #(rows or {}) do
+		local r = rows[i]
+		if r.group then
+			out = out .. "<tr><td colspan=\"4\" style=\"padding:10px 0 3px;font-weight:600;"
+				.. "font-size:94%;opacity:.85;border-bottom:1px solid rgba(128,128,128,.28)\">"
+				.. r.group .. "</td></tr>"
+			i = i + 1
+		else
+			local a, b = r, rows[i + 1]
+			if b and b.group then b = nil end
+			out = out .. "<tr>"
+				.. "<td style=\"padding:2px 12px 2px 0;white-space:nowrap;opacity:.62;"
+				.. "vertical-align:top\">" .. a[1] .. "</td>"
+				.. "<td style=\"padding:2px 32px 2px 0;word-break:break-all;"
+				.. "vertical-align:top\">" .. a[2] .. "</td>"
+			if b then
+				out = out .. "<td style=\"padding:2px 12px 2px 0;white-space:nowrap;opacity:.62;"
+					.. "vertical-align:top\">" .. b[1] .. "</td>"
+					.. "<td style=\"padding:2px 0;word-break:break-all;"
+					.. "vertical-align:top\">" .. b[2] .. "</td>"
+			else
+				out = out .. "<td></td><td></td>"
+			end
+			out = out .. "</tr>"
+			i = i + (b and 2 or 1)
+		end
+	end
+
+	return out .. "</table></div>"
 end
 
--- 卡片之间的纯文字提示
+-- 卡片上方的纯文字说明
 function M.note(text)
-	return "<div style=\"opacity:.62;font-size:92%;line-height:1.55;margin:0 0 12px\">" .. text .. "</div>"
+	return "<div style=\"opacity:.62;font-size:92%;line-height:1.55;margin:0 0 8px\">" .. text .. "</div>"
 end
 
 -- 等宽预览块

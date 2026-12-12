@@ -83,8 +83,10 @@ ov.cfgvalue = function()
 		}
 	end
 
-	return card(T("Current SSIDs", "当前 SSID"), rows,
-		pill(string.format(T("%d SSID · %d secured", "%d 个 SSID · %d 个加密"), #list, secured), "muted"))
+	table.insert(rows, 1, { group = T("Current SSIDs", "当前 SSID") .. " "
+		.. pill(string.format(T("%d SSID · %d secured", "%d 个 SSID · %d 个加密"), #list, secured), "muted") })
+
+	return card(rows)
 end
 
 s = m:section(TypedSection, "wifi", T("Pick SSIDs", "选择 SSID"),

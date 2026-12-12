@@ -5,6 +5,42 @@ local T, esc, sh, card, pill = ui.T, ui.esc, ui.sh, ui.card, ui.pill
 
 local uci = require "luci.model.uci".cursor()
 
+-- 加密方式：从本机固件自带的无线页面里读，不同固件/机型支持的列表不一样，不能写死。
+-- 只保留家用 AP 用得上的，过滤掉企业级 EAP（wpa/wpa2/wpa3…）和不安全的 WEP。
+local CRYPTO = {
+	["sae-mixed"] = { "WPA2-PSK/WPA3-SAE mixed (strong)", "WPA2-PSK/WPA3-SAE 混合（强安全性）" },
+	["sae"]       = { "WPA3-SAE (strong)",                "WPA3-SAE（强安全性）" },
+	["psk2"]      = { "WPA2-PSK (strong)",                "WPA2-PSK（强安全性）" },
+	["psk-mixed"] = { "WPA-PSK/WPA2-PSK mixed (medium)",  "WPA-PSK/WPA2-PSK 混合（中等安全性）" },
+	["psk"]       = { "WPA-PSK (weak)",                   "WPA-PSK（弱安全性）" },
+	["owe"]       = { "OWE (open, but encrypted)",        "OWE（开放但加密）" },
+	["none"]      = { "No encryption (open)",             "无加密（开放网络）" },
+}
+
+local CRYPTO_ORDER = { "sae-mixed", "psk2", "sae", "psk-mixed", "psk", "owe", "none" }
+
+local function crypto_modes()
+	local have = {}
+	local raw = sh([[grep -o "crypto_modes.push(\['[^']*'" /www/luci-static/resources/view/network/wireless.js 2>/dev/null | sed "s/.*\['//;s/'$//"]])
+	for v in raw:gmatch("[^\n]+") do
+		have[v] = true
+	end
+	-- psk+psk2 是 psk-mixed 的别名
+	if have["psk+psk2"] then have["psk-mixed"] = true end
+
+	local out = {}
+	for _, v in ipairs(CRYPTO_ORDER) do
+		if have[v] then out[#out + 1] = v end
+	end
+	-- 读不到（固件结构变了）就按常见全集给，宁多勿少
+	if #out == 0 then
+		out = CRYPTO_ORDER
+	end
+	return out
+end
+
+local modes = crypto_modes()
+
 local radios = {}
 uci:foreach("wireless", "wifi-device", function(d)
 	radios[d[".name"]] = d
@@ -128,19 +164,19 @@ key.description = T("At least 8 characters. Leave empty to keep the current pass
 
 local enc = s2:option(ListValue, "enc", T("Encryption", "加密方式"))
 enc:value("keep", T("keep current", "保持不变"))
-enc:value("psk2", T("WPA2-PSK (recommended)", "WPA2-PSK（推荐）"))
-enc:value("sae-mixed", T("WPA2 / WPA3 mixed", "WPA2 / WPA3 混合"))
-enc:value("sae", T("WPA3-SAE", "WPA3-SAE"))
-enc:value("none", T("Open — no password", "开放 — 不设密码"))
+for _, v in ipairs(modes) do
+	enc:value(v, T(CRYPTO[v][1], CRYPTO[v][2]))
+end
 enc.default = "keep"
 enc.rmempty = false
-enc.description = T("Applies to every ticked SSID. WPA3 needs client devices that support it "
-	.. "(phones from 2019 on mostly do); “mixed” keeps old devices working. Switching to an "
-	.. "encrypted mode reuses the current password, or the new one if you filled it in — it must "
-	.. "be at least 8 characters. Choosing “Open” removes the password.",
-	"对勾选的所有 SSID 生效。WPA3 需要客户端支持（2019 年后的手机基本都行），"
-	.. "「混合」可以兼容老设备。切到加密方式时会沿用当前密码（填了新密码就用新的），密码至少要 8 位；"
-	.. "选「开放」会删掉密码。")
+enc.description = T("The list is read from this firmware's own wireless page, so it only shows "
+	.. "modes this device supports. Applies to every ticked SSID. WPA3 needs client devices that "
+	.. "support it; “mixed” keeps old devices working. Switching to an encrypted mode reuses the "
+	.. "current password, or the new one if you filled it in — at least 8 characters. "
+	.. "Choosing “Open” removes the password.",
+	"列表是从本机固件自带的无线页面里读出来的，只显示这台设备支持的方式，对勾选的所有 SSID 生效。"
+	.. "WPA3 需要客户端支持，「混合」可兼容老设备。切到加密方式时会沿用当前密码（填了新密码就用新的），"
+	.. "密码至少 8 位；选「开放」会删掉密码。")
 
 local merge = s2:option(Flag, "merge", T("Merge to one name", "合并为同一名称"))
 merge.default = 0

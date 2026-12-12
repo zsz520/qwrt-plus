@@ -52,6 +52,9 @@ define Package/qwrt-plus/install
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/net
 	$(INSTALL_BIN) ./files/etc/hotplug.d/net/99-qwrt-usb $(1)/etc/hotplug.d/net/99-qwrt-usb
 
+	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
+	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/98-qwrt-ap-failsafe $(1)/etc/hotplug.d/iface/98-qwrt-ap-failsafe
+
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/etc/uci-defaults/90-qwrt-plus $(1)/etc/uci-defaults/90-qwrt-plus
 

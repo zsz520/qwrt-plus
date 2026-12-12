@@ -1,0 +1,9 @@
+#!/bin/sh
+# AP 模式下 lan 每次 up 后补回常驻保底地址（network restart 会冲掉运行时地址）
+[ -f /etc/qwrt-plus/ap.active ] || exit 0
+[ "$INTERFACE" = "lan" ] || exit 0
+case "$ACTION" in
+	ifup|ifupdate)
+		( sleep 3; /etc/init.d/qwrt-ap failsafe >/dev/null 2>&1 ) &
+		;;
+esac

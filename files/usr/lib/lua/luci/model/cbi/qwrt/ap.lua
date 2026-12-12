@@ -9,7 +9,7 @@ local uci = require "luci.model.uci".cursor()
 local is_ap   = sh("test -f /etc/qwrt-plus/ap.active && echo 1") == "1"
 local uplink  = uci:get("qwrt-plus", "ap", "uplink") or "eth3"
 local carrier = (sh("cat /sys/class/net/" .. uplink .. "/carrier 2>/dev/null") == "1")
-local addr    = sh("ip -4 addr show br-lan | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1")
+local addr    = sh("ip -4 addr show br-lan | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | tr '\\n' ' '")
 local dhcp_on = sh("uci -q get dhcp.lan.ignore") ~= "1"
 local odhcpd  = sh("/etc/init.d/odhcpd enabled >/dev/null 2>&1 && echo on") == "on"
 local backup  = sh("cat /etc/qwrt-plus/ap-backup/timestamp 2>/dev/null")
@@ -81,6 +81,15 @@ o.datatype = "ip4addr"
 o.default = "192.168.9.1"
 o.description = T("Only used when the upstream gives no DHCP lease. Pick a subnet away from your main router.",
 	"仅在上游没给地址时使用。选一个与主路由不同网段的地址，例如 192.168.9.1。")
+
+o = s:option(Flag, "failsafe_keep", T("Always keep the fallback address", "常驻保底地址"))
+o.default = 1
+o.rmempty = false
+o.description = T("In AP mode the fallback address is added on top of the upstream one, "
+	.. "so you always have a fixed way back in. It does not hand out DHCP and does not "
+	.. "affect routing; pick a subnet that does not collide with your main router.",
+	"AP 模式下在上级下发的地址之外，额外常驻这个固定地址，随时有一个备用管理入口。"
+	.. "它不发 DHCP、不影响默认路由；请选一个与主路由不冲突的网段。")
 
 local ip = s:option(Value, "ip", T("IP address", "IP 地址"), T("e.g. 192.168.1.2", "例如 192.168.1.2"))
 ip:depends("mgmt", "static")

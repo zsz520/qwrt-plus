@@ -10,11 +10,12 @@ STOP=11
 
 . /lib/functions.sh
 
-EXTRA_COMMANDS="apply restore status preview"
+EXTRA_COMMANDS="apply restore status preview failsafe"
 EXTRA_HELP="	apply	切换到 AP 模式
 	restore	恢复路由模式（从备份还原）
 	status	查看当前模式
-	preview	只打印将要做的改动，不执行"
+	preview	只打印将要做的改动，不执行
+	failsafe	按配置补上/保持保底管理地址"
 
 CONF="qwrt-plus"
 BK=/etc/qwrt-plus/ap-backup
@@ -31,6 +32,30 @@ load_cfg() {
 	config_get      gateway  ap gateway     ''
 	config_get      dns      ap dns         ''
 	config_get      failsafe ap failsafe_ip '192.168.9.1'
+	config_get_bool fkeep    ap failsafe_keep '1'
+}
+
+# 保底管理地址：AP 模式下常驻（failsafe_keep=1），或仅在上游 60 秒没给地址时补一次
+ensure_failsafe() {
+	load_cfg
+	[ -f "$MARK" ] || return 0
+	[ "$fkeep" = "1" ] || return 0
+	local i=0
+	# 桥可能正在重建：重试 30 秒，别只试一次
+	while [ "$i" -lt 15 ]; do
+		ip -4 addr show br-lan 2>/dev/null | grep -q " $failsafe/" && return 0
+		if [ -e /sys/class/net/br-lan ]; then
+			ip link set br-lan up 2>/dev/null
+			if ip addr add "$failsafe/24" dev br-lan 2>/dev/null; then
+				logger -t qwrt-ap "保底管理地址 $failsafe 已常驻（备用入口）"
+				return 0
+			fi
+		fi
+		sleep 2
+		i=$((i + 1))
+	done
+	logger -t qwrt-ap "保底管理地址 $failsafe 添加失败（br-lan 未就绪）"
+	return 0
 }
 
 br_dev() {
@@ -216,16 +241,22 @@ apply() {
 	# 8) 最后再重启网络：后台执行，netifd 自己会完成，不依赖本脚本存活
 	( sleep 1; /etc/init.d/network restart >/dev/null 2>&1 ) &
 
-	# 9) 保底：60 秒还没地址就补一个（避开常见上游网段）
+	# 9) 保底管理地址
 	if [ "$mgmt" = "dhcp" ]; then
-		(
-			sleep 60
-			if ! ip -4 addr show br-lan 2>/dev/null | grep -q "inet "; then
-				ip addr add "$failsafe/24" dev br-lan 2>/dev/null
-				ip link set br-lan up 2>/dev/null
-				logger -t qwrt-ap "上级未下发地址，已启用保底管理地址 $failsafe"
-			fi
-		) &
+		if [ "$fkeep" = "1" ]; then
+			# 常驻：网络重启后等链路起来就补上，重启网络会冲掉运行时地址
+			( sleep 8; ensure_failsafe ) &
+		else
+			# 非常驻：60 秒还没拿到地址才补，避免彻底失联
+			(
+				sleep 60
+				if ! ip -4 addr show br-lan 2>/dev/null | grep -q "inet "; then
+					ip addr add "$failsafe/24" dev br-lan 2>/dev/null
+					ip link set br-lan up 2>/dev/null
+					logger -t qwrt-ap "上级未下发地址，已启用保底管理地址 $failsafe"
+				fi
+			) &
+		fi
 	fi
 
 	logger -t qwrt-ap "AP 模式已启用（uplink=$uplink mgmt=$mgmt）"
@@ -243,6 +274,10 @@ restore() {
 		done
 	fi
 
+	# 摘掉常驻的保底地址，避免带回路由模式
+	load_cfg
+	ip addr del "$failsafe/24" dev br-lan 2>/dev/null
+
 	uci set "$CONF.ap.enabled"='0'
 	uci -q delete "$CONF.ap.old_uplink"
 	uci commit "$CONF"
@@ -257,6 +292,11 @@ restore() {
 
 	rm -rf "$LOCK" 2>/dev/null
 	logger -t qwrt-ap "已恢复路由模式"
+	return 0
+}
+
+failsafe() {
+	ensure_failsafe
 	return 0
 }
 

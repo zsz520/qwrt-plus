@@ -60,7 +60,7 @@ zone_add() {
 	[ -n "$idx" ] || return 1
 	cur=$(uci -q get "firewall.@zone[$idx].network")
 	case " $cur " in *" $want "*) return 1;; esac
-	uci set "firewall.@zone[$idx].network=$cur $want"
+	uci set "firewall.@zone[$idx].network=$(echo "$cur $want" | sed 's/^ *//;s/ *$//')"
 	logger -t qwrt-usb "firewall wan 区加入 $want"
 	return 0
 }
@@ -98,7 +98,7 @@ ensure_ipv4() {
 # ---------- IPv6：RA + relay ----------
 ensure_ipv6() {
 	local ch=0
-	if [ "$(uci -q get network.wwan6)" != "interface" ]; then
+	if [ "$(uci -q get network.wwan6)" != "interface" ] || [ "$(uci -q get network.wwan6.device)" != "$DEV" ]; then
 		uci set network.wwan6=interface
 		uci set network.wwan6.device="$DEV"
 		uci set network.wwan6.proto="none"
@@ -195,7 +195,16 @@ teardown_body() {
 	return 0
 }
 
-locked() { mkdir "$LOCK" 2>/dev/null; }
+locked() {
+	mkdir "$LOCK" 2>/dev/null && { date +%s > "$LOCK/ts" 2>/dev/null; return 0; }
+	local ts
+	ts=$(cat "$LOCK/ts" 2>/dev/null || echo 0)
+	if [ "$ts" -gt 0 ] && [ $(( $(date +%s) - ts )) -gt 120 ]; then
+		rm -rf "$LOCK"
+		mkdir "$LOCK" 2>/dev/null && { date +%s > "$LOCK/ts" 2>/dev/null; return 0; }
+	fi
+	return 1
+}
 
 apply() {
 	locked || { logger -t qwrt-usb "忙，跳过本次 apply"; return 0; }
@@ -231,6 +240,8 @@ status() {
 	echo "--- IPv6 ---"
 	ip -6 addr show "${d:-usb0}" 2>/dev/null | grep "scope global" | head -2
 	ip -6 route show default 2>/dev/null | head -1
+	echo "--- wwan 接口 ---"
+	ubus call network.interface.wwan status 2>/dev/null | grep -E '"(up|proto|device)"' | head -4
 	echo "--- odhcpd ---"
 	echo "lan.ra=$(uci -q get dhcp.$lan_if.ra)  wwan6.master=$(uci -q get dhcp.wwan6.master)"
 	echo "--- firewall wan 区 ---"

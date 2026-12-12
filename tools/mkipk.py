@@ -21,7 +21,7 @@ import gzip
 import time
 
 NAME = "qwrt-plus"
-DEFAULT_VERSION = "2.2.0-1"
+DEFAULT_VERSION = "2.2.1-1"
 ARCH = "all"
 MAINTAINER = "zsz520 <zsz520@users.noreply.github.com>"
 DEPENDS = "luci-base, odhcpd-ipv6only"

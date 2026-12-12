@@ -2,9 +2,9 @@
 # qwrt-ap - 一键 AP 模式（把本机变成主路由 AC 下的无线接入点）
 #   - 上联口（默认 WAN 的 eth3）并入 br-lan，整机当一个"交换机 + AP"
 #   - br-lan 改为 DHCP 客户端（或静态），由上级主路由下发管理地址
-#   - 关掉本机 DHCP / odhcpd / 防火墙 NAT，停用 USB 共享模块
+#   - 关掉本机 DHCP / RA，防火墙改为全放通（不 stop 服务，避免 hotplug 回灌）
 #   - 60 秒内没从上级拿到地址 → 自动补一个保底管理地址，避免失联
-#   - 所有改动前自动备份，restore 可一键回到路由模式
+#   - 所有改动前自动备份，restore 可一键回到路由模式（不动 wireless）
 START=99
 STOP=11
 
@@ -18,21 +18,27 @@ EXTRA_HELP="	apply	切换到 AP 模式
 
 CONF="qwrt-plus"
 BK=/etc/qwrt-plus/ap-backup
-FAILSAFE_IP=192.168.1.1
+MARK=/etc/qwrt-plus/ap.active
+LOCK=/var/run/qwrt-ap.lock
 
 load_cfg() {
 	config_load "$CONF"
-	config_get_bool enabled ap enabled '0'
-	config_get      uplink  ap uplink  'eth3'
-	config_get      mgmt    ap mgmt    'dhcp'
-	config_get      ipaddr  ap ip      '192.168.1.2'
-	config_get      netmask ap netmask '255.255.255.0'
-	config_get      gateway ap gateway ''
-	config_get      dns     ap dns     ''
+	config_get_bool enabled  ap enabled     '0'
+	config_get      uplink   ap uplink      'eth3'
+	config_get      mgmt     ap mgmt        'dhcp'
+	config_get      ipaddr   ap ip          '192.168.1.2'
+	config_get      netmask  ap netmask     '255.255.255.0'
+	config_get      gateway  ap gateway     ''
+	config_get      dns      ap dns         ''
+	config_get      failsafe ap failsafe_ip '192.168.9.1'
 }
 
 br_dev() {
 	uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.name='br-lan'\$/\1/p" | head -1
+}
+
+zone_idx() {
+	uci show firewall 2>/dev/null | sed -n "s/^firewall\.@zone\[\([0-9]*\)\]\.name='$1'\$/\1/p" | head -1
 }
 
 lan_has_port() {
@@ -43,61 +49,89 @@ lan_has_port() {
 	return 1
 }
 
-# 是否已经是 AP 模式（有备份且 lan 是 dhcp）
-is_ap() {
-	[ -f "$BK/network" ] && [ "$(uci -q get network.lan.proto)" = "dhcp" ]
+port_del() {
+	local brdev="$1" want="$2" p out=""
+	for p in $(uci -q get "network.$brdev.ports"); do
+		[ "$p" = "$want" ] || out="$out $p"
+	done
+	uci -q delete "network.$brdev.ports"
+	for p in $out; do
+		uci add_list "network.$brdev.ports=$p"
+	done
 }
+
+is_ap() { [ -f "$MARK" ]; }
 
 preview() {
 	load_cfg
 	local brdev; brdev=$(br_dev)
-	echo "上联口: $uplink   桥: $brdev   管理地址: $mgmt"
+	echo "上联口: $uplink   桥: br-lan   管理地址: $mgmt   保底地址: $failsafe"
 	echo "--- 将要执行的改动（不执行）---"
-	echo "uci del network.wan ; uci del network.wan6"
-	echo "uci add_list network.$brdev.ports='$uplink'"
+	echo "1) 备份 network / dhcp / firewall  -> $BK"
+	echo "2) 上联口并入 br-lan: uci add_list network.br-lan.ports='$uplink'"
+	echo "3) 删除 network.wan / network.wan6"
 	if [ "$mgmt" = "static" ]; then
-		echo "uci set network.lan.proto='static'"
-		echo "uci set network.lan.ipaddr='$ipaddr'"
-		echo "uci set network.lan.netmask='$netmask'"
-		[ -n "$gateway" ] && echo "uci set network.lan.gateway='$gateway'"
-		[ -n "$dns" ]     && echo "uci set network.lan.dns='$dns'"
+		echo "4) lan: proto=static ip=$ipaddr/$netmask${gateway:+ gw=$gateway}${dns:+ dns=$dns}"
 	else
-		echo "uci set network.lan.proto='dhcp'  (删除 ipaddr/netmask/gateway)"
+		echo "4) lan: proto=dhcp（删除 ipaddr/netmask/gateway/dns）"
 	fi
-	echo "uci set dhcp.lan.ignore='1' ; ra/dhcpv6='disabled'"
-	echo "/etc/init.d/firewall stop && disable"
-	echo "/etc/init.d/odhcpd stop && disable"
-	echo "/etc/init.d/qwrt-usb stop"
-	echo "/etc/init.d/network restart ; dnsmasq restart"
-	echo "60s 无地址时补 $FAILSAFE_IP/24 到 br-lan"
+	echo "5) dhcp.lan: ignore=1, ra=disabled, dhcpv6=disabled; 删除 dhcp.wwan6"
+	echo "6) firewall: lan 区 input/output/forward=ACCEPT、masq=0；wan 区清空 network（服务保持运行）"
+	echo "7) 停用 odhcpd（disable），停止 qwrt-usb"
+	echo "8) network restart + dnsmasq restart"
+	[ "$mgmt" = "dhcp" ] && echo "9) 60s 无地址时补 $failsafe/24 到 br-lan"
 	return 0
 }
 
 backup() {
 	mkdir -p "$BK"
-	for f in network dhcp firewall wireless; do
+	for f in network dhcp firewall; do
 		[ -f "/etc/config/$f" ] && cp "/etc/config/$f" "$BK/$f"
 	done
 	date > "$BK/timestamp"
-	logger -t qwrt-ap "已备份 network/dhcp/firewall/wireless 到 $BK"
+	logger -t qwrt-ap "已备份 network/dhcp/firewall 到 $BK"
+}
+
+locked() {
+	mkdir "$LOCK" 2>/dev/null && { date +%s > "$LOCK/ts" 2>/dev/null; return 0; }
+	local ts
+	ts=$(cat "$LOCK/ts" 2>/dev/null || echo 0)
+	if [ "$ts" -gt 0 ] && [ $(( $(date +%s) - ts )) -gt 180 ]; then
+		rm -rf "$LOCK"
+		mkdir "$LOCK" 2>/dev/null && { date +%s > "$LOCK/ts" 2>/dev/null; return 0; }
+	fi
+	return 1
 }
 
 apply() {
+	locked || { logger -t qwrt-ap "忙，跳过"; return 0; }
 	load_cfg
+
 	if [ "$enabled" != "1" ]; then
+		rmdir "$LOCK" 2>/dev/null
 		restore
 		return 0
 	fi
 
-	if is_ap; then
-		logger -t qwrt-ap "已处于 AP 模式，跳过"
+	local brdev old
+	brdev=$(br_dev)
+	[ -n "$brdev" ] || { logger -t qwrt-ap "找不到 br-lan 设备段，放弃"; rmdir "$LOCK" 2>/dev/null; return 1; }
+
+	# 幂等：已是 AP 且上联口没变 → 直接跳过；换了上联口则把旧口摘掉
+	old=$(uci -q get "$CONF.ap.old_uplink")
+	if is_ap && [ "$old" = "$uplink" ] && lan_has_port "$brdev" "$uplink"; then
+		rmdir "$LOCK" 2>/dev/null
+		logger -t qwrt-ap "AP 模式无变化，跳过"
 		return 0
 	fi
+	if [ -n "$old" ] && [ "$old" != "$uplink" ]; then
+		port_del "$brdev" "$old"
+		logger -t qwrt-ap "上联口从 $old 改为 $uplink"
+	fi
+	uci set "$CONF.ap.old_uplink=$uplink"
+	uci commit "$CONF"
 
-	local brdev; brdev=$(br_dev)
-	[ -n "$brdev" ] || { logger -t qwrt-ap "找不到 br-lan 设备段，放弃"; return 1; }
-
-	backup
+	[ -f "$MARK" ] || backup
 
 	# 1) 上联口并入 br-lan，去掉 wan/wan6
 	lan_has_port "$brdev" "$uplink" || uci add_list "network.$brdev.ports=$uplink"
@@ -130,25 +164,39 @@ apply() {
 	uci -q delete dhcp.wwan6
 	uci commit dhcp
 
-	# 4) 停掉不需要的服务
+	# 4) 防火墙改为全放通（不 stop/disable，避免 iface hotplug 把它又拉起来）
+	local lz wz
+	lz=$(zone_idx lan); wz=$(zone_idx wan)
+	[ -n "$lz" ] && {
+		uci set "firewall.@zone[$lz].input=ACCEPT"
+		uci set "firewall.@zone[$lz].output=ACCEPT"
+		uci set "firewall.@zone[$lz].forward=ACCEPT"
+		uci set "firewall.@zone[$lz].masq=0"
+	}
+	[ -n "$wz" ] && uci set "firewall.@zone[$wz].network=''"
+	uci commit firewall
+
+	# 5) 停掉不需要的服务
 	/etc/init.d/qwrt-usb stop >/dev/null 2>&1
 	/etc/init.d/odhcpd stop >/dev/null 2>&1
 	/etc/init.d/odhcpd disable >/dev/null 2>&1
-	/etc/init.d/firewall stop >/dev/null 2>&1
-	/etc/init.d/firewall disable >/dev/null 2>&1
 
-	# 5) 生效
+	# 6) 生效
 	/etc/init.d/network restart >/dev/null 2>&1
+	/etc/init.d/firewall reload >/dev/null 2>&1
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1
 
-	# 6) 保底：60 秒还没地址就补一个，避免彻底失联
+	touch "$MARK"
+	rmdir "$LOCK" 2>/dev/null
+
+	# 7) 保底：60 秒还没地址就补一个（避开常见上游网段）
 	if [ "$mgmt" = "dhcp" ]; then
 		(
 			sleep 60
 			if ! ip -4 addr show br-lan 2>/dev/null | grep -q "inet "; then
-				ip addr add "$FAILSAFE_IP/24" dev br-lan 2>/dev/null
+				ip addr add "$failsafe/24" dev br-lan 2>/dev/null
 				ip link set br-lan up 2>/dev/null
-				logger -t qwrt-ap "上级未下发地址，已启用保底管理地址 $FAILSAFE_IP"
+				logger -t qwrt-ap "上级未下发地址，已启用保底管理地址 $failsafe"
 			fi
 		) &
 	fi
@@ -158,41 +206,47 @@ apply() {
 }
 
 restore() {
-	[ -d "$BK" ] || { logger -t qwrt-ap "没有备份，无法恢复"; return 1; }
+	locked || { logger -t qwrt-ap "忙，跳过"; return 0; }
 
-	for f in network dhcp firewall wireless; do
-		[ -f "$BK/$f" ] && cp "$BK/$f" "/etc/config/$f"
-	done
+	if [ -d "$BK" ]; then
+		# 只还原网络相关，保留 AP 期间对 WiFi 的调整
+		for f in network dhcp firewall; do
+			[ -f "$BK/$f" ] && cp "$BK/$f" "/etc/config/$f"
+		done
+	fi
 
 	uci set "$CONF.ap.enabled"='0'
+	uci -q delete "$CONF.ap.old_uplink"
 	uci commit "$CONF"
+	rm -f "$MARK"
 
-	/etc/init.d/firewall enable  >/dev/null 2>&1
-	/etc/init.d/firewall restart >/dev/null 2>&1
 	/etc/init.d/odhcpd enable   >/dev/null 2>&1
 	/etc/init.d/odhcpd restart  >/dev/null 2>&1
 	/etc/init.d/network restart >/dev/null 2>&1
+	/etc/init.d/firewall reload >/dev/null 2>&1
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1
 	/etc/init.d/qwrt-usb apply  >/dev/null 2>&1
 
+	rmdir "$LOCK" 2>/dev/null
 	logger -t qwrt-ap "已恢复路由模式"
 	return 0
 }
 
 status() {
 	load_cfg
+	local brdev; brdev=$(br_dev)
 	printf '模式: %s\n' "$(is_ap && echo 'AP（接入点）' || echo '路由')"
-	printf '上联口: %s\n' "$uplink"
+	printf '上联口: %s   桥: br-lan\n' "$uplink"
 	printf 'br-lan proto: %s\n' "$(uci -q get network.lan.proto)"
 	printf 'br-lan 地址: %s\n' "$(ip -4 addr show br-lan 2>/dev/null | sed -n 's/.*inet \([0-9.]*\/[0-9]*\).*/\1/p' | head -1)"
-	printf 'DHCP 服务(dnsmasq): %s\n' "$(uci -q get dhcp.lan.ignore)"
+	printf 'DHCP 服务(dnsmasq): %s\n' "$([ "$(uci -q get dhcp.lan.ignore)" = "1" ] && echo '关闭' || echo '开启')"
 	printf 'odhcpd: %s\n' "$(/etc/init.d/odhcpd enabled 2>/dev/null && echo enabled || echo disabled)"
-	printf 'firewall: %s\n' "$(/etc/init.d/firewall enabled 2>/dev/null && echo enabled || echo disabled)"
-	printf '备份: %s\n' "$([ -d "$BK" ] && echo "$BK" || echo 无)"
+	printf 'firewall: %s（lan 策略 %s）\n' "$(/etc/init.d/firewall enabled 2>/dev/null && echo enabled || echo disabled)" "$(uci -q get "firewall.@zone[$(zone_idx lan)].input")"
+	printf '备份: %s\n' "$([ -d "$BK" ] && cat "$BK/timestamp" 2>/dev/null || echo '无')"
 	return 0
 }
 
-boot()   { [ "$(uci -q get $CONF.ap.enabled)" = "1" ] && apply; }
+boot()   { [ "$(uci -q get $CONF.ap.enabled)" = "1" ] && [ "$(uci -q get network.lan.proto)" != "dhcp" ] && apply; }
 start()  { apply; }
 stop()   { restore; }
 restart(){ restore; sleep 1; apply; }

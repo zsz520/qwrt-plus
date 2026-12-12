@@ -260,6 +260,19 @@ opkg remove qwrt-plus     # prerm 会先 stop，还原 lan / 防火墙区
 
 ## 变更记录
 
+### v2.2.1
+- 修 `qwrt-ap`：
+  - 保底地址改为可配置（`failsafe_ip`，默认 `192.168.9.1`，避开常见上游 `192.168.1.1` 冲突）
+  - 防火墙不再 stop/disable，改为 **lan 区全放通 + 清空 wan 区 network**，避免 iface hotplug 把 fw4 又拉起来
+  - `restore` 只还原 network/dhcp/firewall，**保留 AP 期间对 WiFi 的改动**
+  - `boot` 不再重复 apply（配置已持久化），幂等判断改用 `ap.active` 标记
+  - 换上联口时自动把旧口从 br-lan 摘掉
+  - `preview/status` 显示可读的 `br-lan` 而非 `@device[0]`
+- 修 `qwrt-usb`：`zone_add` 去掉前导空格；`ensure_ipv6` 检测设备变更；陈旧锁自动回收；`status` 增加 wwan 接口状态
+- 修 WiFi 页：2.4G 排在 5G 前；标签显示「开放 / pskX（已设密码）」；提示未勾选不改动
+- 新增 USB 页「当前状态」只读区（设备 / IPv4 / IPv6 / 网关 / 中继开关）
+- 新增 AP 页「将要执行的改动」预览块（直接渲染 `qwrt-ap preview` 输出）
+
 ### v2.2.0
 - 菜单结构统一：**系统 → QWRT 增强 → { USB 网络共享, WiFi 快捷设置, 一键 AP 模式 }**
   （原来 USB/WiFi 在「网络」下、一键 AP 单独在「系统」下）

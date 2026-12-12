@@ -7,7 +7,22 @@ local function T(en, cn)
 end
 
 local uci = require "luci.model.uci".cursor()
-local is_ap = (uci:get("network", "lan", "proto") == "dhcp")
+
+local function sh(cmd)
+	local f = io.popen(cmd .. " 2>/dev/null")
+	local r = f and f:read("*a") or ""
+	if f then f:close() end
+	return (r:gsub("%s+$", ""))
+end
+
+-- 以下都在页面渲染时取一次，只读
+local is_ap   = sh("test -f /etc/qwrt-plus/ap.active && echo 1") == "1"
+local uplink  = uci:get("qwrt-plus", "ap", "uplink") or "eth3"
+local carrier = (sh("cat /sys/class/net/" .. uplink .. "/carrier 2>/dev/null") == "1")
+local addr    = sh("ip -4 addr show br-lan | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1")
+local dhcp_on = sh("uci -q get dhcp.lan.ignore") ~= "1"
+local odhcpd  = sh("/etc/init.d/odhcpd enabled >/dev/null 2>&1 && echo on") == "on"
+local backup  = sh("cat /etc/qwrt-plus/ap-backup/timestamp 2>/dev/null")
 
 m = Map("qwrt-plus",
 	T("One-click AP mode", "一键 AP 模式"),
@@ -21,19 +36,31 @@ local st = m:section(NamedSection, "ap", "ap", T("Status", "当前状态"))
 st.anonymous = true
 st.addremove = false
 
-local mode = st:option(DummyValue, "_mode", T("Mode", "模式"))
+local mode = st:option(DummyValue, "_mode", "")
 mode.rawhtml = true
 mode.cfgvalue = function()
-	return is_ap and T("<b style=\"color:#c00\">AP (access point)</b>", "<b style=\"color:#c00\">AP（接入点）</b>")
-		or T("Router", "路由")
+	return is_ap
+		and T("<b style=\"color:#c00\">AP (access point)</b>", "<b style=\"color:#c00\">AP（接入点）</b>")
+		or T("<b>Router</b>", "<b>路由</b>")
 end
 
-local cur = st:option(DummyValue, "_addr", T("br-lan address", "br-lan 地址"))
-cur.rawhtml = true
-cur.cfgvalue = function()
-	local a = luci.sys.exec("ip -4 addr show br-lan 2>/dev/null | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1")
-	a = (a or ""):gsub("%s+$", "")
-	return (a ~= "" and a) or T("(none)", "（无）")
+local rows = st:option(DummyValue, "_rows", "")
+rows.rawhtml = true
+rows.cfgvalue = function()
+	local t = {
+		{ T("br-lan address", "br-lan 地址"), (addr ~= "" and addr) or T("(none)", "（无）") },
+		{ T("Uplink", "上联口"), string.format("%s %s", uplink,
+			carrier and T("· link up", "· 已连通") or T("· <span style=\"color:#c00\">no link</span>", "· <span style=\"color:#c00\">未连通</span>")) },
+		{ T("Local DHCP", "本机 DHCP"), dhcp_on and T("on", "开启") or T("off (AP mode)", "关闭（AP 模式）") },
+		{ T("odhcpd", "odhcpd"), odhcpd and T("running", "运行中") or T("disabled", "已停用") },
+		{ T("Backup", "备份"), (backup ~= "" and backup) or T("none", "无") },
+	}
+	local out = "<table style=\"font-size:95%\">"
+	for _, r in ipairs(t) do
+		out = out .. "<tr><td style=\"padding-right:12px;color:#666\">" .. r[1]
+			.. "</td><td>" .. r[2] .. "</td></tr>"
+	end
+	return out .. "</table>"
 end
 
 s = m:section(NamedSection, "ap", "ap", T("Settings", "设置"))
@@ -46,8 +73,8 @@ o = s:option(Flag, "enabled", T("Enable AP mode", "启用 AP 模式"))
 o.default = 0
 o.rmempty = false
 o.description = T("Saving with this on applies AP mode immediately; the management IP will change. "
-	.. "Saving with it off restores the router mode from the backup.",
-	"勾选保存 = 立即切换为 AP（管理 IP 会变）；取消勾选保存 = 从备份恢复路由模式。")
+	.. "Saving with it off restores the router mode from the backup (WiFi settings are kept).",
+	"勾选保存 = 立即切换为 AP（管理 IP 会变）；取消勾选保存 = 从备份恢复路由模式（不动 WiFi 设置）。")
 
 o = s:option(Value, "uplink", T("Uplink port (to the main router)", "上联口（接主路由）"))
 o.default = "eth3"
@@ -60,8 +87,14 @@ o:value("dhcp", T("DHCP from upstream (recommended)", "由上级 DHCP 下发（�
 o:value("static", T("Static", "静态"))
 o.default = "dhcp"
 o.rmempty = false
-o.description = T("If the upstream gives no lease within 60s, 192.168.1.1 is added as a fallback.",
-	"若 60 秒内上级没下发地址，会自动补一个保底地址 192.168.1.1，避免失联。")
+o.description = T("If the upstream gives no lease within 60s, the fallback address below is added.",
+	"若 60 秒内上级没下发地址，会自动补下面的保底地址，避免失联。")
+
+o = s:option(Value, "failsafe_ip", T("Fallback address", "保底地址"))
+o.datatype = "ip4addr"
+o.default = "192.168.9.1"
+o.description = T("Only used when the upstream gives no DHCP lease. Pick a subnet away from your main router.",
+	"仅在上游没给地址时使用。选一个与主路由不同网段的地址，例如 192.168.9.1。")
 
 local ip = s:option(Value, "ip", T("IP address", "IP 地址"), T("e.g. 192.168.1.2", "例如 192.168.1.2"))
 ip:depends("mgmt", "static")
@@ -83,13 +116,16 @@ dns:depends("mgmt", "static")
 dns.datatype = "ip4addr"
 dns.rmempty = true
 
-local note = s:option(DummyValue, "_note", "")
-note.rawhtml = true
-note.cfgvalue = function()
-	return T("<span style=\"color:#a60\">What will be changed: uplink port bridged into br-lan, "
-		.. "wan/wan6 removed, dnsmasq DHCP &amp; odhcpd disabled, firewall stopped, USB tethering module stopped.</span>",
-	  "<span style=\"color:#a60\">将要改动：上联口并入 br-lan、删除 wan/wan6、关闭 dnsmasq 的 DHCP 与 odhcpd、"
-		.. "停用防火墙、停用 USB 共享模块。原有配置会先备份到 /etc/qwrt-plus/ap-backup。</span>")
+local pv = m:section(NamedSection, "ap", "ap", T("What will change", "将要执行的改动"))
+pv.anonymous = true
+pv.addremove = false
+
+local prev = pv:option(DummyValue, "_preview", "")
+prev.rawhtml = true
+prev.cfgvalue = function()
+	local txt = sh("/etc/init.d/qwrt-ap preview")
+	return "<pre style=\"white-space:pre-wrap;font-size:90%;line-height:1.5\">"
+		.. txt:gsub("&", "&amp;"):gsub("<", "&lt;") .. "</pre>"
 end
 
 m.on_after_commit = function()

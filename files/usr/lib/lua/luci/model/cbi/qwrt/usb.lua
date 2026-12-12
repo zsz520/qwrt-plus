@@ -7,6 +7,24 @@ local function T(en, cn)
 	return zh and cn or en
 end
 
+local function sh(cmd)
+	local f = io.popen(cmd .. " 2>/dev/null")
+	local r = f and f:read("*a") or ""
+	if f then f:close() end
+	return (r:gsub("%s+$", ""))
+end
+
+-- 页面渲染时取一次实时状态（只读）
+local dev = sh("for d in rmnet_mhi0.1 wwan0.1 wwan0_1 wwan0 usb0; do "
+	.. "[ -d /sys/class/net/$d ] && { echo $d; break; }; done")
+local v4, v6, gw6 = "", "", ""
+if dev ~= "" then
+	v4  = sh("ip -4 addr show " .. dev .. " | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1")
+	v6  = sh("ip -6 addr show " .. dev .. " | grep -m1 'scope global' | sed 's/.*inet6 //;s/ .*//'")
+	gw6 = sh("ip -6 route show default | head -1 | sed 's/.*via \\([0-9a-f:]*\\).*/\\1/'")
+end
+local ra = sh("uci -q get dhcp.lan.ra")
+
 m = Map("qwrt-plus",
 	T("USB Tethering", "USB 网络共享"),
 	T("Creates and maintains the USB-tethered WAN (IPv4) and hands its IPv6 /64 down to LAN "
@@ -14,6 +32,32 @@ m = Map("qwrt-plus",
 		.. "Drop-in replacement for the USB tethering part of luci-app-modemdata.",
 	  "自动创建并维护手机 USB 共享的 WAN（IPv4），同时把它的 IPv6 /64 通过 odhcpd relay 中继给 LAN，"
 		.. "并让 USB 优先、有线兜底。可完全替代 luci-app-modemdata 的 USB 共享功能。"))
+
+local st = m:section(NamedSection, "usb", "usb", T("Live status", "当前状态"))
+st.anonymous = true
+st.addremove = false
+
+local live = st:option(DummyValue, "_live", "")
+live.rawhtml = true
+live.cfgvalue = function()
+	if dev == "" then
+		return T("<span style=\"color:#c00\">No USB interface detected</span>",
+		         "<span style=\"color:#c00\">未检测到 USB 网卡</span>")
+	end
+	local rows = {
+		{ T("Device", "设备"), dev },
+		{ T("IPv4", "IPv4"), (v4 ~= "" and v4) or T("(waiting for DHCP)", "（等待 DHCP）") },
+		{ T("IPv6", "IPv6"), (v6 ~= "" and v6) or T("(none)", "（无）") },
+		{ T("IPv6 gateway", "IPv6 网关"), (gw6 ~= "" and gw6) or "-" },
+		{ T("IPv6 relay", "IPv6 中继"), (ra == "relay") and T("on", "已开启") or T("off", "关闭") },
+	}
+	local out = "<table style=\"font-size:95%\">"
+	for _, r in ipairs(rows) do
+		out = out .. "<tr><td style=\"padding-right:12px;color:#666\">" .. r[1]
+			.. "</td><td>" .. r[2] .. "</td></tr>"
+	end
+	return out .. "</table>"
+end
 
 s = m:section(NamedSection, "usb", "usb", T("USB tethering settings", "USB 共享设置"))
 s.anonymous = true

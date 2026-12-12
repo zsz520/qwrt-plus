@@ -13,21 +13,6 @@ uci:foreach("wireless", "wifi-device", function(d)
 	radios[d[".name"]] = d
 end)
 
--- 收集 AP 模式的 SSID
-local list = {}
-uci:foreach("wireless", "wifi-iface", function(sec)
-	if sec.mode ~= "ap" then
-		return
-	end
-	table.insert(list, {
-		name = sec[".name"],
-		ssid = sec.ssid or "",
-		enc  = sec.encryption or "none",
-		dev  = sec.device or "",
-		off  = (sec.disabled == "1"),
-	})
-end)
-
 local function band_of(dev)
 	local rd = radios[dev] or {}
 	local band = rd.band or ""
@@ -47,6 +32,29 @@ local function band_of(dev)
 	return "?"
 end
 
+-- 收集 AP 模式的 SSID
+local list = {}
+uci:foreach("wireless", "wifi-iface", function(sec)
+	if sec.mode ~= "ap" then
+		return
+	end
+	table.insert(list, {
+		name = sec[".name"],
+		ssid = sec.ssid or "",
+		enc  = sec.encryption or "none",
+		dev  = sec.device or "",
+		off  = (sec.disabled == "1"),
+	})
+end)
+
+table.sort(list, function(a, b)
+	local ab, bb = band_of(a.dev), band_of(b.dev)
+	if ab ~= bb then
+		return ab == "2.4G"
+	end
+	return a.name < b.name
+end)
+
 m = Map("qwrt-plus",
 	T("WiFi Quick Setup", "WiFi 快捷设置"),
 	T("Tick the SSIDs you want to change, then fill in a new name and/or password. "
@@ -54,14 +62,19 @@ m = Map("qwrt-plus",
 	  "勾选要修改的 SSID，填新的名称和/或密码即可批量生效。"
 		.. "勾上「合并为同一名称」可把勾选项统一成同一个 WiFi 名（2.4G/5G 合一）。"))
 
-s = m:section(TypedSection, "wifi", T("Pick SSIDs", "选择 SSID"))
+s = m:section(TypedSection, "wifi", T("Pick SSIDs", "选择 SSID"),
+	T("Nothing is changed for unticked SSIDs.",
+	  "没勾选的 SSID 不会被改动。"))
 s.anonymous = true
 s.addremove = false
 
 for _, it in ipairs(list) do
+	local enc = (it.enc == "none" or it.enc == "")
+		and T("open", "开放")
+		or (it.enc:match("^psk") and it.enc .. T(" (secured)", "（已设密码）") or it.enc)
 	local label = string.format("%s　·　%s · %s%s",
 		(it.ssid ~= "") and it.ssid or T("(no SSID)", "（未命名）"),
-		band_of(it.dev), it.enc,
+		band_of(it.dev), enc,
 		it.off and T(" · disabled", " · 已停用") or "")
 
 	local o = s:option(Flag, "sel_" .. it.name, label)

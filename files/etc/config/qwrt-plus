@@ -14,6 +14,13 @@ config wifi 'wifi'
 	option password ''
 	option merge '0'
 
+config v6 'v6'
+	option enabled '0'
+	# uplink 留空 = 自动检测（wan6 → wan → 任意有公网 IPv6 的接口）
+	# option uplink ''
+	option downlink 'lan'
+	option aaaa '0'
+
 config ap 'ap'
 	option enabled '0'
 	# uplink 不写死：留空时自动取原 WAN 口的 device（不同机型叫法不同，eth3 / eth1 …）

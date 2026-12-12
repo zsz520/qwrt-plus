@@ -219,15 +219,24 @@ ensure_ipv6() {
 }
 
 teardown_ipv6() {
-	if [ "$(uci -q get dhcp.$lan_if.ra)" = "relay" ]; then
-		uci set dhcp.$lan_if.ra="server"
-		uci set dhcp.$lan_if.dhcpv6="server"
-		uci -q delete dhcp.$lan_if.ndp
-		uci -q delete dhcp.wwan6
-		uci commit dhcp
-		/etc/init.d/odhcpd restart >/dev/null 2>&1
-		logger -t qwrt-usb "lan 恢复 RA/DHCPv6 server"
+	local had=0 om
+	[ "$(uci -q get dhcp.wwan6.master)" = "1" ] && had=1
+	uci -q delete dhcp.wwan6
+	if [ "$had" = "1" ] && [ "$(uci -q get dhcp.$lan_if.ra)" = "relay" ]; then
+		# 还有别的 master 在（例如 IPv6 中继模块指向上游 wan6）就别把 lan 改回 server，
+		# 否则会把它的中继一起打断
+		om=$(uci show dhcp 2>/dev/null | sed -n "s/^dhcp\.\([^.]*\)\.master='1'\$/\1/p" | head -1)
+		if [ -z "$om" ]; then
+			uci set dhcp.$lan_if.ra="server"
+			uci set dhcp.$lan_if.dhcpv6="server"
+			uci -q delete dhcp.$lan_if.ndp
+			logger -t qwrt-usb "lan 恢复 RA/DHCPv6 server"
+		else
+			logger -t qwrt-usb "lan 保持 relay（$om 仍在做 master）"
+		fi
 	fi
+	uci commit dhcp
+	[ "$had" = "1" ] && /etc/init.d/odhcpd restart >/dev/null 2>&1
 	ifdown wwan6 >/dev/null 2>&1
 	uci -q delete network.wwan6
 	zone_del "$(zone_idx)" wwan6 && { uci commit firewall; FWCH=1; }

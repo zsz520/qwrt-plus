@@ -1,0 +1,261 @@
+#!/bin/sh /etc/rc.common
+# qwrt-v6relay - 通用 IPv6 中继
+#
+#   把一个"能从上游拿到公网 IPv6"的接口（有线 WAN / 手机 USB 共享 / 随身 WiFi /
+#   任意 netifd 接口）的 RA 与前缀，用 odhcpd relay 中继给下游桥（默认 br-lan），
+#   让 LAN 设备直接拿到公网 IPv6 —— 不需要 PD，也不需要 NAT66。
+#
+#   和 USB 共享里的 IPv6 中继是同一套机制，但这里不绑定 USB：
+#   只要上游口有 IPv6，非 USB 场景（有线 / 无线客户端）也能中继。
+#
+#   关键点（也是自带 ipv6set 插件的 bug）：relay 的 master 必须写在
+#   /etc/config/dhcp 的对应段里（option master '1'），写到 network.<if>.master
+#   是无效的 —— odhcpd 只读 dhcp 配置。
+START=96
+STOP=12
+
+. /lib/functions.sh
+
+EXTRA_COMMANDS="apply stop status preview"
+EXTRA_HELP="	apply	启用 / 刷新 IPv6 中继
+	stop	关闭中继并还原原来的配置
+	status	查看当前中继状态
+	preview	只打印将要做的改动，不执行"
+
+CONF="qwrt-plus"
+ORIG=/etc/qwrt-plus/v6.orig
+MARK=/etc/qwrt-plus/v6.active
+
+# conffiles 保护：升级安装时新的 config v6 段不会写进已存在的 /etc/config/qwrt-plus，
+# 所以脚本自己保证段在，不然 enabled 永远读不到
+ensure_section() {
+	[ "$(uci -q get "$CONF.v6")" = "v6" ] && return 0
+	uci set "$CONF.v6=v6"
+	uci set "$CONF.v6.downlink=lan"
+	uci set "$CONF.v6.aaaa=0"
+	uci commit "$CONF"
+}
+
+load_cfg() {
+	ensure_section
+	config_load "$CONF"
+	config_get_bool enabled  v6 enabled  '0'
+	config_get      uplink   v6 uplink   ''
+	config_get      downlink v6 downlink 'lan'
+	config_get_bool aaaa     v6 aaaa     '0'
+	[ -n "$downlink" ] || downlink=lan
+}
+
+# 所有 netifd 接口名
+all_ifaces() {
+	uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)=interface\$/\1/p"
+}
+
+dev_of() { uci -q get "network.$1.device"; }
+
+# 上游是否真的拿到了公网 IPv6（排除 ULA fd00::/8 与链路本地 fe80::）
+has_v6() {
+	local d
+	d=$(dev_of "$1")
+	[ -n "$d" ] || return 1
+	ip -6 addr show dev "$d" scope global 2>/dev/null | grep -q "inet6 [23]"
+}
+
+# 自动找上游。注意 wwan(IPv4) 和 wwan6(IPv6) 是同一个 usb0，
+# relay 的 master 必须挂在 IPv6 那个接口上，所以优先挑"6 结尾 / proto=dhcpv6"的：
+#   1) 名字以 6 结尾且有公网 IPv6（wan6 / wwan6）
+#   2) proto = dhcpv6 且有公网 IPv6
+#   3) 其它任意有公网 IPv6 的接口（有线静态 IPv6 之类）
+detect_uplink() {
+	local i
+	for i in $(all_ifaces); do
+		case "$i" in loopback|"$downlink") continue ;; esac
+		case "$i" in *6) has_v6 "$i" && { echo "$i"; return 0; } ;; esac
+	done
+	for i in $(all_ifaces); do
+		case "$i" in loopback|"$downlink") continue ;; esac
+		[ "$(uci -q get "network.$i.proto")" = "dhcpv6" ] && has_v6 "$i" && { echo "$i"; return 0; }
+	done
+	for i in $(all_ifaces); do
+		case "$i" in loopback|"$downlink") continue ;; esac
+		has_v6 "$i" && { echo "$i"; return 0; }
+	done
+	echo ""
+}
+
+# 除了自己以外，还有没有别的 master（比如 USB 共享正在用的 wwan6）
+other_master() {
+	local m i
+	for i in $(uci show dhcp 2>/dev/null | sed -n "s/^dhcp\.\([^.]*\)\.master='1'\$/\1/p"); do
+		[ "$i" = "$1" ] || { echo "$i"; return 0; }
+	done
+	echo ""
+}
+
+set_back() {
+	local sec="$1" opt="$2" old="$3"
+	if [ -z "$old" ] || [ "$old" = "__none__" ]; then
+		uci -q delete "dhcp.$sec.$opt"
+	else
+		uci set "dhcp.$sec.$opt=$old"
+	fi
+}
+
+# 记下原始值，只在第一次启用时记；关闭时按它还原
+save_orig() {
+	local up="$1" o v
+	[ -f "$ORIG" ] && return 0
+	mkdir -p /etc/qwrt-plus
+	: > "$ORIG"
+	for o in ra dhcpv6 ndp; do
+		v=$(uci -q get "dhcp.$downlink.$o")
+		echo "down_$o=${v:-__none__}" >> "$ORIG"
+	done
+	echo "down_name=$downlink" >> "$ORIG"
+	echo "up_name=$up" >> "$ORIG"
+	echo "up_had=$([ "$(uci -q get "dhcp.$up")" = "dhcp" ] && echo 1 || echo 0)" >> "$ORIG"
+	v=$(uci -q get "dhcp.$up.interface"); echo "up_iface=$v" >> "$ORIG"
+	v=$(uci -q get 'dhcp.@dnsmasq[0].filter_aaaa'); echo "aaaa=${v:-__none__}" >> "$ORIG"
+}
+
+preview() {
+	load_cfg
+	local up="$uplink"
+	[ -n "$up" ] || up=$(detect_uplink)
+	[ -n "$up" ] || up="（自动检测：当前没有接口拿到公网 IPv6）"
+	echo "上游: $up   下游: $downlink   AAAA 过滤: $([ "$aaaa" = "1" ] && echo 开 || echo 关)"
+	echo "--- 将要执行的改动（不执行）---"
+	echo "1) dhcp.$up: master=1, ignore=1, ra/dhcpv6/ndp=relay"
+	echo "2) dhcp.$downlink: ra/dhcpv6/ndp=relay（去掉 ra_management / ra_slaac）"
+	echo "3) dhcp.@dnsmasq[0].filter_aaaa=$aaaa"
+	echo "4) odhcpd 启用并重启"
+	echo "5) 关闭时按 $ORIG 记录的原值还原"
+	return 0
+}
+
+apply() {
+	load_cfg
+
+	if [ "$enabled" != "1" ]; then
+		restore
+		return 0
+	fi
+
+	local up="$uplink"
+	[ -n "$up" ] || up=$(detect_uplink)
+
+	if [ -z "$up" ]; then
+		logger -t qwrt-v6 "没有接口拿到公网 IPv6，先不改配置"
+		return 1
+	fi
+	if [ "$up" = "$downlink" ]; then
+		logger -t qwrt-v6 "上游不能是下游（$up），放弃"
+		return 1
+	fi
+	if [ "$(uci -q get "network.$up")" != "interface" ]; then
+		logger -t qwrt-v6 "network.$up 不是接口段，放弃"
+		return 1
+	fi
+
+	save_orig "$up"
+
+	# ---- 上游：odhcpd 的 relay master ----
+	[ "$(uci -q get "dhcp.$up")" = "dhcp" ] || { uci set "dhcp.$up=dhcp"; }
+	[ "$(uci -q get "dhcp.$up.interface")" = "$up" ] || uci set "dhcp.$up.interface=$up"
+	uci set "dhcp.$up.master=1"
+	uci set "dhcp.$up.ignore=1"
+	uci set "dhcp.$up.ra=relay"
+	uci set "dhcp.$up.dhcpv6=relay"
+	uci set "dhcp.$up.ndp=relay"
+
+	# ---- 下游：把 RA/DHCPv6/NDP 转出去 ----
+	uci set "dhcp.$downlink.ra=relay"
+	uci set "dhcp.$downlink.dhcpv6=relay"
+	uci set "dhcp.$downlink.ndp=relay"
+	uci -q delete "dhcp.$downlink.ra_management"
+	uci -q delete "dhcp.$downlink.ra_slaac"
+
+	# ---- DNS：AAAA 过滤 ----
+	uci set "dhcp.@dnsmasq[0].filter_aaaa=$aaaa"
+
+	uci commit dhcp
+	/etc/init.d/odhcpd enable  >/dev/null 2>&1
+	/etc/init.d/odhcpd restart >/dev/null 2>&1
+	[ "$aaaa" = "1" ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1
+
+	touch "$MARK"
+	local om; om=$(other_master "$up")
+	[ -n "$om" ] && logger -t qwrt-v6 "注意：dhcp.$om 也是 master，odhcpd 可能同时向上游要 RA"
+	logger -t qwrt-v6 "IPv6 中继已启用（$up → $downlink）"
+	return 0
+}
+
+restore() {
+	[ -f "$ORIG" ] || { rm -f "$MARK"; return 0; }
+
+	local down_ra down_dhcpv6 down_ndp down_name up_name up_had up_iface aaaa
+	. "$ORIG"
+
+	local up="$up_name"
+	[ -n "$up" ] || up="$uplink"
+	local down="$down_name"
+	[ -n "$down" ] || down="$downlink"
+	[ -n "$down" ] || down=lan
+
+	set_back "$down" ra     "$down_ra"
+	set_back "$down" dhcpv6 "$down_dhcpv6"
+	set_back "$down" ndp    "$down_ndp"
+
+	if [ -n "$up" ]; then
+		if [ "$up_had" = "1" ]; then
+			uci -q delete "dhcp.$up.master"
+			uci -q delete "dhcp.$up.ignore"
+			uci -q delete "dhcp.$up.ra"
+			uci -q delete "dhcp.$up.dhcpv6"
+			uci -q delete "dhcp.$up.ndp"
+			[ -n "$up_iface" ] && uci set "dhcp.$up.interface=$up_iface"
+		else
+			uci -q delete "dhcp.$up"
+		fi
+	fi
+
+	if [ -n "$aaaa" ] && [ "$aaaa" != "__none__" ]; then
+		uci set "dhcp.@dnsmasq[0].filter_aaaa=$aaaa"
+	else
+		uci -q delete 'dhcp.@dnsmasq[0].filter_aaaa'
+	fi
+
+	uci commit dhcp
+	/etc/init.d/odhcpd restart >/dev/null 2>&1
+	/etc/init.d/dnsmasq restart >/dev/null 2>&1
+
+	rm -f "$ORIG" "$MARK"
+	logger -t qwrt-v6 "IPv6 中继已关闭，配置已还原"
+	return 0
+}
+
+status() {
+	load_cfg
+	local up="$uplink" cur
+	[ -n "$up" ] || up=$(detect_uplink)
+
+	printf '中继: %s\n' "$([ -f "$MARK" ] && echo '已启用' || echo '未启用')"
+	printf '上游: %s%s\n' "${up:-（无）}" \
+		"$([ -n "$up" ] && (has_v6 "$up" && echo '（已拿到公网 IPv6）' || echo '（暂无公网 IPv6）'))"
+	printf '下游: %s\n' "$downlink"
+	printf 'dhcp.%s.master: %s\n' "${up:-?}" "$(uci -q get "dhcp.${up:-none}.master")"
+	printf 'dhcp.%s.ra: %s\n' "$downlink" "$(uci -q get "dhcp.$downlink.ra")"
+	printf 'dhcp.%s.dhcpv6: %s\n' "$downlink" "$(uci -q get "dhcp.$downlink.dhcpv6")"
+	printf 'dhcp.%s.ndp: %s\n' "$downlink" "$(uci -q get "dhcp.$downlink.ndp")"
+	cur=$(uci -q get 'dhcp.@dnsmasq[0].filter_aaaa')
+	printf 'AAAA 过滤: %s\n' "$([ "$cur" = "1" ] && echo '开（不解析 AAAA）' || echo '关')"
+	printf 'odhcpd: %s\n' "$(/etc/init.d/odhcpd enabled 2>/dev/null && echo enabled || echo disabled)"
+	local om; om=$(other_master "${up:-none}")
+	[ -n "$om" ] && printf '其它 master: %s（可能是 USB 共享）\n' "$om"
+	return 0
+}
+
+boot()  { [ "$(uci -q get $CONF.v6.enabled)" = "1" ] && apply; }
+start() { apply; }
+stop()  { restore; }
+restart() { restore; apply; }

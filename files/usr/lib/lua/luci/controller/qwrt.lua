@@ -29,6 +29,8 @@ function index()
 		T("USB Tethering", "USB 网络共享"), 10)
 	entry({"admin", "system", "qwrt", "wifi"}, cbi("qwrt/wifi"),
 		T("WiFi Quick Setup", "WiFi 快捷设置"), 20)
+	entry({"admin", "system", "qwrt", "v6"}, cbi("qwrt/v6"),
+		T("IPv6 Relay", "IPv6 中继"), 25)
 	entry({"admin", "system", "qwrt", "ap"}, cbi("qwrt/ap"),
 		T("One-click AP", "一键 AP 模式"), 30)
 	entry({"admin", "system", "qwrt", "led"}, cbi("qwrt/led"),

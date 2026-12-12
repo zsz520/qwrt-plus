@@ -40,6 +40,7 @@ define Package/qwrt-plus/install
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-usb $(1)/etc/init.d/qwrt-usb
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-ap $(1)/etc/init.d/qwrt-ap
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-ap-wd $(1)/etc/init.d/qwrt-ap-wd
+	$(INSTALL_BIN) ./files/etc/init.d/qwrt-v6relay $(1)/etc/init.d/qwrt-v6relay
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-wd $(1)/etc/init.d/qwrt-wd
 	$(INSTALL_BIN) ./files/etc/init.d/qwrt-led $(1)/etc/init.d/qwrt-led
 
@@ -68,6 +69,7 @@ define Package/qwrt-plus/install
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/usb.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/usb.lua
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/wifi.lua
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/ap.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/ap.lua
+	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/v6.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/v6.lua
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/model/cbi/qwrt/led.lua $(1)/usr/lib/lua/luci/model/cbi/qwrt/led.lua
 endef
 
@@ -87,6 +89,10 @@ define Package/qwrt-plus/postinst
 	[ -f /etc/qwrt-plus/ap.active ] && [ -x /etc/init.d/qwrt-ap-wd ] && {
 		/etc/init.d/qwrt-ap-wd enable  >/dev/null 2>&1
 		/etc/init.d/qwrt-ap-wd restart >/dev/null 2>&1
+	}
+	# IPv6 中继开着就重新落一次配置（升级后 odhcpd 配置可能被冲掉）
+	[ "$$(uci -q get qwrt-plus.v6.enabled)" = "1" ] && [ -x /etc/init.d/qwrt-v6relay ] && {
+		/etc/init.d/qwrt-v6relay apply >/dev/null 2>&1
 	}
 }
 exit 0

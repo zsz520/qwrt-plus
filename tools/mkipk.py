@@ -59,6 +59,10 @@ POSTINST = """#!/bin/sh
 		/etc/init.d/qwrt-ap-wd enable  >/dev/null 2>&1
 		/etc/init.d/qwrt-ap-wd restart >/dev/null 2>&1
 	fi
+	# IPv6 中继开着就重新落一次配置（升级后 odhcpd 配置可能被冲掉）
+	if [ "$(uci -q get qwrt-plus.v6.enabled)" = "1" ] && [ -x /etc/init.d/qwrt-v6relay ]; then
+		/etc/init.d/qwrt-v6relay apply >/dev/null 2>&1
+	fi
 }
 exit 0
 """

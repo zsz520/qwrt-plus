@@ -4,36 +4,34 @@
 [![build](https://github.com/zsz520/usbwan/actions/workflows/release.yml/badge.svg)](https://github.com/zsz520/usbwan/actions/workflows/release.yml)
 [![license](https://img.shields.io/github/license/zsz520/usbwan)](LICENSE)
 
-**给 USB 共享上网的手机配 IPv6，并让 USB 优先、有线兜底。**
+**USB 网络共享 —— 手机插上路由器的 USB 口，整网（含有线 + WiFi）就能上网，并且拿到公网 IPv6。**
+
+功能上**完全替代** `luci-app-modemdata` 的 USB 共享部分：自己创建 `wwan`、自己管防火墙区、自己拉起 DHCP，
+再把手机通过 RA 通告的 IPv6 `/64` 中继给 LAN，最后加上「USB 优先、有线兜底」。
 
 LuCI 界面中英双语（跟随 LuCI 语言设置），打 tag 自动构建 ipk 并发布 Release。
 
-OpenWrt / QWRT 插件（LuCI + init.d + hotplug），用来替代 `luci-app-modemdata` 里三个**实际无效**的开关：
-`Enable IPv6 negotiation`、`Enable IPv6 Relay`、`Network Failover`。
-
-适用场景：路由器 USB 口插安卓/iPhone 手机，手机开「USB 共享网络」，想让**整网设备（含 WiFi）都能上网并拿到公网 IPv6**。
-
 ---
 
-## 一、原插件的三个坑（实测结论）
+## 一、它比旧插件多修了什么
 
-| 原开关 | 它做什么 | 实测结果 |
+| 能力 | 旧插件 `luci-app-modemdata` | 本插件 |
 |---|---|---|
-| Enable IPv6 negotiation | 建 `network.wwan6`：`proto=dhcpv6` + `extendprefix=1` | 拿不到地址。安卓 USB 共享只发 **RA + SLAAC**，不跑 DHCPv6 服务；`odhcp6c` 等 15 秒零应答。`extendprefix` 还会把上游那个 **/64** 直接挂到 `br-lan`，造成同一 /64 出现在两个链路上，路由二义 |
-| Enable IPv6 Relay | 把 `ra/dhcpv6/ndp=relay` 写进 `/etc/config/network` | **完全无效**。odhcpd 只读 `/etc/config/dhcp`，参数写错文件；同时它把 `lan` 的 IPv6 强制改成 relay，反而让下游拿不到地址 |
-| Network Failover | 只往 UCI 存一个 `fallover` 值 | 全固件无任何消费方（`grep -rn fallover /etc /usr` 只有配置值和表单定义两行），纯占位 |
+| 创建 `network.wwan` + `proto=dhcp` | ✅ | ✅（`device=auto` 探测顺序完全一致）|
+| 加入 `wan` 防火墙区（有 NAT）| ✅ 每次无条件覆盖成 `wan wan6 wwan wwan6` | ✅ 但只做「增删一个 token」，不动你手工加的其它接口 |
+| `ifup wwan` / 热插拔重连 | ✅（`modem_hotplug`）| ✅（`/etc/hotplug.d/net` + `iface`，带锁与 stopped 标记）|
+| 关闭开关后删除接口 | ✅ | ✅（同时还原 `lan` 的 RA 模式与防火墙区）|
+| **IPv6 下发** | ❌ `Enable IPv6 negotiation` 建 `wwan6` 用 dhcpv6，安卓不发 DHCPv6 → 永远拿不到地址；`Enable IPv6 Relay` 把 relay 参数写进 **`/etc/config/network`**，而 odhcpd 只读 **`/etc/config/dhcp`** → 完全无效，还会把 LAN 的 IPv6 改坏 | ✅ `accept_ra=2` + `wwan6(proto none)` + 正确的 `odhcpd relay` 配置，LAN 设备直接拿到 `2408:.../64` |
+| **故障转移** | ❌ `Network Failover` 只存了个 `fallover` 值，全固件无消费方 | ✅ USB 在位时 metric 0 优先，拔出自动回有线 |
+| 4G/5G 模块拨号（quectel-CM、APN、AT 口）| ✅ | ➖ 不涉及：本插件只处理 RNDIS/NCM 手机共享 |
 
-真正被忽略的根因是内核参数：
-
-```sh
-net.ipv6.conf.usb0.accept_ra = 0     # 路由器开了转发后默认不接受 RA
-```
-
-手机每 7 秒左右发一次 RA，路由器全部丢弃 → `usb0` 只剩 `fe80::`，下游自然没有任何 IPv6。
+> 结论：如果你只用「手机 USB 共享」，装本插件后 **旧插件可以停用**（本插件不依赖它）。
 
 ## 二、原理
 
-手机作为 IPv6 路由器，在 `usb0` 上通告一个 **/64** 前缀（不做前缀委派 PD）。所以正确做法不是「要地址 + 拆子网」，而是 **odhcpd relay**：不换前缀、不拆子网，把上游 RA / DHCPv6 / NDP 原样中继给 `br-lan`，让下游设备与手机链路同处一个 /64，直接使用手机分配的公网地址。
+手机作为 IPv6 路由器，在 USB 网卡（如 `usb0`）上通告一个 **/64** 前缀（不做前缀委派 PD）。
+所以正确做法不是「要地址 + 拆子网」，而是 **odhcpd relay**：不换前缀、不拆子网，把上游 RA / DHCPv6 / NDP
+原样中继给 `br-lan`，下游设备与手机链路同处一个 /64，直接使用手机分配的公网地址。
 
 ```
 手机 (RNDIS)  ── RA: 2408:xxxx:xxxx:xxxx::/64 ──▶  usb0
@@ -46,10 +44,12 @@ net.ipv6.conf.usb0.accept_ra = 0     # 路由器开了转发后默认不接受 R
                                        LAN 客户端：2408:xxxx:xxxx:xxxx:xxxx:.../64
 ```
 
-关键三项：
+关键几步：
 
 ```sh
-sysctl -w net.ipv6.conf.usb0.accept_ra=2                  # 转发模式下也接受 RA
+sysctl -w net.ipv6.conf.usb0.accept_ra=2                  # 转发模式下也接受 RA（默认 0，这是根因）
+uci set network.wwan=interface; uci set network.wwan.device=usb0
+uci set network.wwan.proto=dhcp                           # IPv4 由手机侧 DHCP 分配
 uci set network.wwan6=interface; uci set network.wwan6.device=usb0
 uci set network.wwan6.proto=none                          # 关键：不能用 dhcpv6
 uci set dhcp.wwan6.master=1                               # 上游锚点
@@ -65,8 +65,8 @@ uci commit; /etc/init.d/odhcpd restart
 到 [Releases](https://github.com/zsz520/usbwan/releases) 下载 `usbwan_<版本>_all.ipk`，传到路由器：
 
 ```sh
-scp usbwan_1.0.0-1_all.ipk root@192.168.1.1:/tmp/
-ssh root@192.168.1.1 'opkg install /tmp/usbwan_1.0.0-1_all.ipk'
+scp usbwan_1.1.0-1_all.ipk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 'opkg install /tmp/usbwan_1.1.0-1_all.ipk'
 ```
 
 依赖只有 `luci-base` 和 `odhcpd-ipv6only`，OpenWrt/QWRT 默认都有；装完自动 `enable` 并 `apply`。
@@ -76,7 +76,7 @@ ssh root@192.168.1.1 'opkg install /tmp/usbwan_1.0.0-1_all.ipk'
 `tools/mkipk.py` 是纯 Python 打包器，把 `files/` 树打成 OpenWrt 22.03+ 的 ipk 格式：
 
 ```sh
-python3 tools/mkipk.py            # 版本默认 1.0.0-1
+python3 tools/mkipk.py            # 版本默认取脚本内的值
 python3 tools/mkipk.py 1.2.3-1    # 指定版本
 python3 tools/verify.py           # 校验结构
 # 产物：dist/usbwan_1.2.3-1_all.ipk
@@ -93,37 +93,55 @@ scp -r usbwan root@192.168.1.1:/tmp/
 ssh root@192.168.1.1 'sh /tmp/usbwan/tools/install.sh'
 ```
 
-安装完成后菜单在 **网络 → USB 共享（IPv6）**（英文界面下为 `Network → USB Sharing (IPv6)`）。
+安装完成后菜单在 **网络 → USB 网络共享**（英文界面下为 `Network → USB Tethering`）。
 
-> 注意：请到 `网络 → USB 移动数据（modemdata）` 页面把 `Enable IPv6 negotiation` 和 `Enable IPv6 Relay` 两个勾**去掉**，
-> 否则它会在每次应用时覆盖 `/etc/config/network`。
-
-## 四、用法
+## 四、从旧插件迁移（三步）
 
 ```sh
-/etc/init.d/usbwan apply    # 重新应用（改配置 / 换设备后）
-/etc/init.d/usbwan status   # 查看现状（地址、默认路由、odhcpd 模式）
-/etc/init.d/usbwan stop     # 回退：lan 恢复 server，删除 wwan6
-/etc/init.d/usbwan start    # 恢复
+# 1. 停用并禁止旧插件开机自启（它的 Enable 关掉，后面全交给 usbwan）
+uci set modemdata.@service[0].enabled='0'; uci commit modemdata
+/etc/init.d/modemdata stop
+/etc/init.d/modemdata disable
+
+# 2. 装本插件（方式 A/B/D 任一），它会自己重建 wwan/wwan6
+opkg install /tmp/usbwan_1.1.0-1_all.ipk
+
+# 3. 校验
+/etc/init.d/usbwan status
+```
+
+`/etc/init.d/usbwan stop` 会把 `wwan`、`wwan6`、防火墙区 token 一起撤掉，并把 `lan` 的 RA 还原成 `server`，
+所以随时可以干净回退到旧插件。
+
+## 五、用法与配置
+
+```sh
+/etc/init.d/usbwan apply      # 重新应用（改配置 / 换设备 / 换手机后）
+/etc/init.d/usbwan status     # 现状：设备、IPv4/IPv6 地址、默认路由、odhcpd 模式
+/etc/init.d/usbwan teardown   # 只拆不做，保留配置
+/etc/init.d/usbwan stop       # 同上，并打上 stopped 标记（热插拔不再自动回填）
+/etc/init.d/usbwan start      # 重新拉起
 ```
 
 配置 `/etc/config/usbwan`：
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
-| `enabled` | 1 | 总开关 |
-| `device` | `usb0` | USB 网卡名，`ip link` 里看到的那个 |
+| `enabled` | 1 | 总开关。语义与旧插件 Enable 一致：开 → 建 `wwan` 并拉起；关 → 拆掉并还原 |
+| `device` | `auto` | `auto` 按 `rmnet_mhi0.1 → wwan0.1 → wwan0_1 → wwan0 → usb0` 探测（与旧插件相同），也可手填 |
 | `lan` | `lan` | 下游接口 |
+| `ipv6` | 1 | 是否把手机的 IPv6 `/64` 中继给 LAN |
 | `usb_priority` | 1 | 1 = USB 优先、有线兜底；0 = 有线优先 |
-| `metric_wan` | 20 | 有线 WAN 的 metric；USB 保持默认 0，因此在位时必然优先 |
+| `metric_wan` | 20 | 有线 WAN 的 metric；USB 默认 0，所以在位时必然优先 |
 
-## 五、验证
+## 六、验证
 
 路由器侧：
 
 ```sh
+ip -4 addr show usb0 | grep 'inet '            # 10.x / 192.168.x 之类，来自手机 DHCP
 ip -6 addr show usb0 | grep 'scope global'     # 应出现 2408:... 前缀
-ip -6 route show default                      # 应有 via fe80::... dev usb0
+ip -6 route show default                       # via fe80::... dev usb0
 uci get dhcp.lan.ra                            # relay
 logread | grep usbwan                          # 切换日志
 ```
@@ -135,7 +153,7 @@ Get-NetIPAddress -AddressFamily IPv6          # 出现与 usb0 相同前缀的 /
 ping -6 2400:3200::1                           # 阿里 IPv6 DNS
 ```
 
-## 六、故障转移说明
+## 七、故障转移说明
 
 不需要 mwan3：
 
@@ -145,23 +163,16 @@ ping -6 2400:3200::1                           # 阿里 IPv6 DNS
 
 这就是 netifd 原生行为，秒级、无额外守护进程。
 
-## 七、自愈与兼容
-
-- 重启 `modemdata` 服务会删掉 `network.wwan6`；`/etc/hotplug.d/iface/99-usbwan` 会在 `wwan` 状态变化后 2 秒自动补回。
-- 手机换型号/换口导致网卡名变化（如 `wwan0`、`rmnet_mhi0.1`），改 `device` 后 `apply` 即可。
-- 与 `luci-app-modemdata` 共存：关闭它那两个 IPv6 勾即可，其余功能不受影响。
-- 已在 **QWRT 25.12.2 (r48212)** + 小米 15 Pro(Android, RNDIS) 实测：LAN 客户端获得 `2408:.../64`，`ping 2400:3200::1` 0% 丢包，`https://ipv6.baidu.com` 200。
-
 ## 八、仓库结构与自动发布
 
 ```text
 usbwan/
 ├── Makefile                      OpenWrt 包定义（走 feed 编译时用）
 ├── files/                        实际安装到路由器的文件树
-│   ├── etc/config/usbwan                     配置
-│   ├── etc/init.d/usbwan                     服务
-│   ├── etc/hotplug.d/iface/99-usbwan         wwan 状态变化自愈
-│   ├── etc/hotplug.d/net/99-usbwan           usb0 插拔重应用
+│   ├── etc/config/usbwan
+│   ├── etc/init.d/usbwan
+│   ├── etc/hotplug.d/iface/99-usbwan
+│   ├── etc/hotplug.d/net/99-usbwan
 │   ├── etc/uci-defaults/90-usbwan
 │   └── usr/lib/lua/luci/{controller,model/cbi}/usbwan.lua
 ├── tools/
@@ -174,11 +185,10 @@ usbwan/
 发布新版本：
 
 ```sh
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.1.1 && git push origin v1.1.1
 ```
 
-Actions 在 `ubuntu-latest` 上用 `tools/mkipk.py` 打出 `usbwan_1.0.1-1_all.ipk`，跑 `verify.py` 校验，
+Actions 在 `ubuntu-latest` 上用 `tools/mkipk.py` 打出 `usbwan_1.1.1-1_all.ipk`，跑 `verify.py` 校验，
 然后以 tag 建 Release 并附加该 ipk。也可以在 Actions 页面手动 `Run workflow`，只产出 artifact 不建 Release。
 
 界面语言：插件按 LuCI 当前语言自动切换中英文（`zh*` 显示中文），不依赖 `.lmo` 翻译文件。
@@ -186,7 +196,7 @@ Actions 在 `ubuntu-latest` 上用 `tools/mkipk.py` 打出 `usbwan_1.0.1-1_all.i
 ## 九、卸载
 
 ```sh
-opkg remove usbwan          # 走 ipk 安装
+opkg remove usbwan          # 走 ipk 安装（会先 stop，还原 lan 与防火墙区）
 # 或手动：
 /etc/init.d/usbwan disable; /etc/init.d/usbwan stop
 rm -f /etc/config/usbwan /etc/init.d/usbwan \
@@ -194,6 +204,19 @@ rm -f /etc/config/usbwan /etc/init.d/usbwan \
       /usr/lib/lua/luci/controller/usbwan.lua /usr/lib/lua/luci/model/cbi/usbwan.lua
 rm -rf /tmp/luci-*
 ```
+
+## 变更记录
+
+### v1.1.0
+- **完全接管 IPv4**：自己创建 `network.wwan`、维护 `wan` 防火墙区、`ifup`，不再依赖 `luci-app-modemdata`
+- `device` 默认为 `auto`，探测顺序与旧插件一致
+- 新增 `ipv6` 开关（可只做 IPv4）
+- 关闭开关会完整还原（`wwan`/`wwan6`/防火墙区/`lan` 的 RA 模式）
+- 热插拔加锁 + `stopped` 标记，避免与手动 `stop` 抢执行
+- 界面改名为「USB 网络共享」
+
+### v1.0.0
+- 首版：IPv6 relay、USB 优先/有线兜底
 
 ## License
 

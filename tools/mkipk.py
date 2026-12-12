@@ -21,17 +21,17 @@ import gzip
 import time
 
 NAME = "usbwan"
-DEFAULT_VERSION = "1.0.0-1"
+DEFAULT_VERSION = "1.1.0-1"
 ARCH = "all"
 MAINTAINER = "zsz520 <zsz520@users.noreply.github.com>"
 DEPENDS = "luci-base, odhcpd-ipv6only"
 SECTION = "net"
-DESCRIPTION_SHORT = "USB tethering IPv6 relay + USB-first routing"
+DESCRIPTION_SHORT = "USB tethering: WAN + IPv6 relay + USB-first routing"
 DESCRIPTION_LONG = (
-    "Hand the IPv6 prefix that an Android/iPhone USB-tethered phone announces "
-    "over RA down to LAN clients by running odhcpd in relay mode, and implement "
-    "USB-first / wired-fallback default-route priority. Replaces the "
-    "non-functional IPv6 and Failover switches of luci-app-modemdata."
+    "Creates and maintains the USB-tethered WAN (network.wwan + firewall zone), "
+    "hands the IPv6 prefix announced by the phone over RA down to LAN clients via "
+    "odhcpd relay, and implements USB-first / wired-fallback route priority. "
+    "Drop-in replacement for the USB tethering part of luci-app-modemdata."
 )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=usbwan
-PKG_VERSION:=1.0.0
+PKG_VERSION:=1.1.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=zsz520 <zsz520@users.noreply.github.com>
@@ -11,7 +11,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/usbwan
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=USB tethering IPv6 relay + USB-first routing
+  TITLE:=USB tethering: WAN + IPv6 relay + USB-first routing
   DEPENDS:=+luci-base +odhcpd-ipv6only
   PKGARCH:=all
 endef

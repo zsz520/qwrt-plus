@@ -1,9 +1,11 @@
 #!/bin/sh
-# usb wwan 状态变化时重新应用 IPv6 中继与优先级
+# wwan 状态变化后重新应用；服务被显式 stop/disable 时不抢
 [ -f /etc/config/usbwan ] || exit 0
 [ "$INTERFACE" = "wwan" ] || exit 0
+[ "$(uci -q get usbwan.settings.enabled)" = "1" ] || exit 0
+[ -f /var/run/usbwan.stopped ] && exit 0
 case "$ACTION" in
 	ifup|ifdown|ifupdate)
-		( sleep 2; /etc/init.d/usbwan apply >/dev/null 2>&1 ) &
+		( sleep 3; [ -f /var/run/usbwan.stopped ] && exit 0; /etc/init.d/usbwan apply >/dev/null 2>&1 ) &
 		;;
 esac

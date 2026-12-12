@@ -1,87 +1,129 @@
 #!/bin/sh /etc/rc.common
-# usbwan - USB 共享上网：IPv6 中继（odhcpd relay）+ USB/有线优先级
+# usbwan - USB 网络共享（可完全替代 luci-app-modemdata 的 USB 共享功能）
+#   IPv4: 创建 wwan(dhcp) + 加入 wan 防火墙区 + ifup
+#   IPv6: accept_ra + wwan6(proto none) + odhcpd relay
+#   优先级: USB 优先、有线兜底
 START=98
 STOP=12
 
 . /lib/functions.sh
 
-EXTRA_COMMANDS="apply status"
-EXTRA_HELP="	apply	重新应用配置
-	status	查看当前状态"
+EXTRA_COMMANDS="apply teardown status"
+EXTRA_HELP="	apply		重新应用配置
+	teardown	拆除 wwan/wwan6 并还原 odhcpd
+	status		查看当前状态"
 
 CONF="usbwan"
+LOCK=/var/run/usbwan.lock
+STOPPED=/var/run/usbwan.stopped
+
+# 与旧插件一致的网卡探测顺序
+AUTO_ORDER="rmnet_mhi0.1 wwan0.1 wwan0_1 wwan0 usb0"
 
 load_cfg() {
 	config_load "$CONF"
-	config_get_bool enabled   settings enabled      0
-	config_get      dev       settings device       "usb0"
-	config_get      lan_if    settings lan          "lan"
-	config_get_bool usbpri    settings usb_priority 1
-	config_get      m_wan     settings metric_wan   20
+	config_get_bool enabled settings enabled      1
+	config_get      dev_cfg settings device       "auto"
+	config_get      lan_if  settings lan          "lan"
+	config_get_bool ipv6    settings ipv6         1
+	config_get_bool usbpri  settings usb_priority 1
+	config_get      m_wan   settings metric_wan   20
+}
+
+find_dev() {
+	local d
+	if [ "$dev_cfg" = "auto" ]; then
+		for d in $AUTO_ORDER; do
+			[ -d "/sys/class/net/$d" ] && { echo "$d"; return 0; }
+		done
+		return 1
+	fi
+	[ -d "/sys/class/net/$dev_cfg" ] && { echo "$dev_cfg"; return 0; }
+	return 1
 }
 
 ra_on() {
 	local d="$1"
 	[ -d "/sys/class/net/$d" ] || return 1
-	sysctl -w "net.ipv6.conf.$d.accept_ra=2"        >/dev/null 2>&1
-	sysctl -w "net.ipv6.conf.$d.accept_ra_defrtr=1" >/dev/null 2>&1
+	sysctl -w "net.ipv6.conf.$d.accept_ra=2"                    >/dev/null 2>&1
+	sysctl -w "net.ipv6.conf.$d.accept_ra_defrtr=1"             >/dev/null 2>&1
 	sysctl -w "net.ipv6.conf.$d.accept_ra_rt_info_max_plen=128" >/dev/null 2>&1
 	return 0
 }
 
-ensure_wwan6() {
-	[ "$(uci -q get network.wwan6)" = "interface" ] && return 0
-	uci set network.wwan6=interface
-	uci set network.wwan6.device="$dev"
-	uci set network.wwan6.proto="none"
-	uci commit network
-	ifup wwan6 >/dev/null 2>&1
-	logger -t usbwan "创建 wwan6 ($dev, proto none)"
+zone_idx() {
+	uci show firewall 2>/dev/null | sed -n "s/^firewall\.@zone\[\([0-9]*\)\]\.name='wan'\$/\1/p" | head -1
+}
+
+zone_add() {
+	local idx="$1" want="$2" cur
+	[ -n "$idx" ] || return 1
+	cur=$(uci -q get "firewall.@zone[$idx].network")
+	case " $cur " in *" $want "*) return 1;; esac
+	uci set "firewall.@zone[$idx].network=$cur $want"
+	logger -t usbwan "firewall wan 区加入 $want"
 	return 0
 }
 
-apply() {
-	load_cfg
-	[ "$enabled" = "1" ] || { logger -t usbwan "已禁用"; return 0; }
+zone_del() {
+	local idx="$1" want="$2" cur out tok
+	[ -n "$idx" ] || return 1
+	cur=$(uci -q get "firewall.@zone[$idx].network")
+	case " $cur " in *" $want "*) ;; *) return 1;; esac
+	out=""
+	for tok in $cur; do
+		[ "$tok" = "$want" ] || out="$out $tok"
+	done
+	uci set "firewall.@zone[$idx].network=$(echo "$out" | sed 's/^ *//')"
+	logger -t usbwan "firewall wan 区移除 $want"
+	return 0
+}
 
-	if ! ra_on "$dev"; then
-		logger -t usbwan "未发现 $dev，执行回退"
-		cleanup
-		return 0
+# ---------- IPv4：复刻旧插件 Enable 的语义 ----------
+ensure_ipv4() {
+	local ch=0
+	if [ "$(uci -q get network.wwan.proto)" != "dhcp" ] || [ "$(uci -q get network.wwan.device)" != "$DEV" ]; then
+		uci set network.wwan=interface
+		uci set network.wwan.device="$DEV"
+		uci set network.wwan.proto="dhcp"
+		uci -q delete network.wwan.ifname
+		ch=1
+		logger -t usbwan "创建/更新 wwan ($DEV, dhcp)"
 	fi
+	zone_add "$(zone_idx)" wwan && { uci commit firewall; ch=1; FWCH=1; }
+	[ "$ch" = "1" ] && uci commit network
+	return 0
+}
 
-	ensure_wwan6
-
-	local c=0
-	[ "$(uci -q get dhcp.wwan6.interface)" = "wwan6" ] || { uci set dhcp.wwan6=dhcp; uci set dhcp.wwan6.interface="wwan6"; c=1; }
-	[ "$(uci -q get dhcp.wwan6.master)"    = "1" ]     || { uci set dhcp.wwan6.master="1"; c=1; }
-	[ "$(uci -q get dhcp.wwan6.ra)"        = "relay" ] || { uci set dhcp.wwan6.ra="relay"; c=1; }
-	[ "$(uci -q get dhcp.wwan6.dhcpv6)"    = "relay" ] || { uci set dhcp.wwan6.dhcpv6="relay"; c=1; }
-	[ "$(uci -q get dhcp.wwan6.ndp)"       = "relay" ] || { uci set dhcp.wwan6.ndp="relay"; c=1; }
-	[ "$(uci -q get dhcp.$lan_if.ra)"      = "relay" ] || { uci set dhcp.$lan_if.ra="relay"; c=1; }
-	[ "$(uci -q get dhcp.$lan_if.dhcpv6)"  = "relay" ] || { uci set dhcp.$lan_if.dhcpv6="relay"; c=1; }
-	[ "$(uci -q get dhcp.$lan_if.ndp)"     = "relay" ] || { uci set dhcp.$lan_if.ndp="relay"; c=1; }
-	if [ "$c" = "1" ]; then
+# ---------- IPv6：RA + relay ----------
+ensure_ipv6() {
+	local ch=0
+	if [ "$(uci -q get network.wwan6)" != "interface" ]; then
+		uci set network.wwan6=interface
+		uci set network.wwan6.device="$DEV"
+		uci set network.wwan6.proto="none"
+		ch=1
+		logger -t usbwan "创建 wwan6 ($DEV, proto none)"
+	fi
+	[ "$(uci -q get dhcp.wwan6.interface)" = "wwan6" ] || { uci set dhcp.wwan6=dhcp; uci set dhcp.wwan6.interface="wwan6"; ch=1; }
+	[ "$(uci -q get dhcp.wwan6.master)"    = "1" ]     || { uci set dhcp.wwan6.master="1"; ch=1; }
+	[ "$(uci -q get dhcp.wwan6.ra)"        = "relay" ] || { uci set dhcp.wwan6.ra="relay"; ch=1; }
+	[ "$(uci -q get dhcp.wwan6.dhcpv6)"    = "relay" ] || { uci set dhcp.wwan6.dhcpv6="relay"; ch=1; }
+	[ "$(uci -q get dhcp.wwan6.ndp)"       = "relay" ] || { uci set dhcp.wwan6.ndp="relay"; ch=1; }
+	[ "$(uci -q get dhcp.$lan_if.ra)"      = "relay" ] || { uci set dhcp.$lan_if.ra="relay"; ch=1; }
+	[ "$(uci -q get dhcp.$lan_if.dhcpv6)"  = "relay" ] || { uci set dhcp.$lan_if.dhcpv6="relay"; ch=1; }
+	[ "$(uci -q get dhcp.$lan_if.ndp)"     = "relay" ] || { uci set dhcp.$lan_if.ndp="relay"; ch=1; }
+	if [ "$ch" = "1" ]; then
 		uci commit dhcp
-		/etc/init.d/odhcpd restart >/dev/null 2>&1
-		logger -t usbwan "odhcpd 切换为 relay 模式"
-	fi
-
-	# USB 优先：把有线 wan 的 metric 抬到 m_wan，usb(wwan 默认 0) 自然优先；
-	# usb_priority=0 时把 wan 拉回 0，即有线优先。
-	local want=0
-	[ "$usbpri" = "1" ] && want="$m_wan"
-	if [ "$(uci -q get network.wan.metric)" != "$want" ]; then
-		uci set network.wan.metric="$want"
 		uci commit network
-		ifup wan >/dev/null 2>&1
-		logger -t usbwan "有线 wan metric=$want（USB 优先=$usbpri）"
+		/etc/init.d/odhcpd restart >/dev/null 2>&1
+		logger -t usbwan "odhcpd 切换为 relay（lan←wwan6）"
 	fi
+	zone_add "$(zone_idx)" wwan6 && { uci commit firewall; FWCH=1; }
 	return 0
 }
 
-cleanup() {
-	load_cfg
+teardown_ipv6() {
 	if [ "$(uci -q get dhcp.$lan_if.ra)" = "relay" ]; then
 		uci set dhcp.$lan_if.ra="server"
 		uci set dhcp.$lan_if.dhcpv6="server"
@@ -89,26 +131,113 @@ cleanup() {
 		uci -q delete dhcp.wwan6
 		uci commit dhcp
 		/etc/init.d/odhcpd restart >/dev/null 2>&1
-		logger -t usbwan "usb 不在，$lan_if 恢复 RA/DHCPv6 server"
+		logger -t usbwan "lan 恢复 RA/DHCPv6 server"
 	fi
+	ifdown wwan6 >/dev/null 2>&1
 	uci -q delete network.wwan6
+	zone_del "$(zone_idx)" wwan6 && { uci commit firewall; FWCH=1; }
 	uci commit network
+	return 0
+}
+
+apply_body() {
+	load_cfg
+	if [ "$enabled" != "1" ]; then
+		logger -t usbwan "已禁用 → 执行拆除"
+		teardown_body
+		return 0
+	fi
+
+	DEV=$(find_dev)
+	if [ -z "$DEV" ]; then
+		logger -t usbwan "未发现 USB 网卡（$dev_cfg），IPv6 中继回退"
+		teardown_ipv6
+		return 0
+	fi
+
+	FWCH=0
+	ensure_ipv4
+
+	if [ "$ipv6" = "1" ]; then
+		ra_on "$DEV"
+		ensure_ipv6
+		ifup wwan6 >/dev/null 2>&1
+	else
+		teardown_ipv6
+	fi
+
+	if [ "$usbpri" = "1" ]; then
+		if [ "$(uci -q get network.wan.metric)" != "$m_wan" ]; then
+			uci set network.wan.metric="$m_wan"
+			uci commit network
+			ifup wan >/dev/null 2>&1
+			logger -t usbwan "有线 wan metric=$m_wan（USB 优先）"
+		fi
+	fi
+
+	ubus call network.interface.wwan status 2>/dev/null | grep -q '"up": true' || ifup wwan >/dev/null 2>&1
+
+	[ "$FWCH" = "1" ] && /etc/init.d/firewall reload >/dev/null 2>&1
+	logger -t usbwan "apply 完成：dev=$DEV ipv6=$ipv6 usb_priority=$usbpri"
+	return 0
+}
+
+teardown_body() {
+	load_cfg
+	FWCH=0
+	ifdown wwan >/dev/null 2>&1
+	uci -q delete network.wwan
+	zone_del "$(zone_idx)" wwan && { uci commit firewall; FWCH=1; }
+	uci commit network
+	teardown_ipv6
+	[ "$FWCH" = "1" ] && /etc/init.d/firewall reload >/dev/null 2>&1
+	logger -t usbwan "已拆除 wwan/wwan6"
+	return 0
+}
+
+locked() { mkdir "$LOCK" 2>/dev/null; }
+
+apply() {
+	locked || { logger -t usbwan "忙，跳过本次 apply"; return 0; }
+	load_cfg
+	if [ "$enabled" = "1" ]; then
+		rm -f "$STOPPED"
+		apply_body
+	else
+		teardown_body
+		touch "$STOPPED"
+	fi
+	rmdir "$LOCK" 2>/dev/null
+	return 0
+}
+
+teardown() {
+	locked || { logger -t usbwan "忙，跳过本次拆除"; return 0; }
+	teardown_body
+	touch "$STOPPED"
+	rmdir "$LOCK" 2>/dev/null
 	return 0
 }
 
 status() {
 	load_cfg
-	echo "enabled=$enabled device=$dev lan=$lan_if usb_priority=$usbpri wan_metric=$m_wan"
-	echo "--- usb0 ipv6 ---"
-	ip -6 addr show "$dev" 2>/dev/null | grep "scope global" || echo "(无全局 IPv6)"
-	echo "--- default route ---"
-	ip -6 route show default | head -2
+	local d
+	d=$(find_dev) || d=""
+	echo "启用=$enabled  探测上游=${d:-(未插入)}  配置device=$dev_cfg"
+	echo "lan=$lan_if  ipv6=$ipv6  usb_priority=$usbpri  有线metric=$m_wan"
+	echo "--- IPv4 ---"
+	ip -4 addr show "${d:-usb0}" 2>/dev/null | grep "inet " | head -2
+	ip route show default 2>/dev/null | head -2
+	echo "--- IPv6 ---"
+	ip -6 addr show "${d:-usb0}" 2>/dev/null | grep "scope global" | head -2
+	ip -6 route show default 2>/dev/null | head -1
 	echo "--- odhcpd ---"
-	echo "lan.ra=$(uci -q get dhcp.$lan_if.ra) wwan6.master=$(uci -q get dhcp.wwan6.master)"
-	echo "--- ipv4 default ---"
-	ip route show default
+	echo "lan.ra=$(uci -q get dhcp.$lan_if.ra)  wwan6.master=$(uci -q get dhcp.wwan6.master)"
+	echo "--- firewall wan 区 ---"
+	echo "$(uci -q get "firewall.@zone[$(zone_idx)].network")"
 }
 
+boot()    { apply; }
 start()   { apply; }
-stop()    { cleanup; }
-restart() { cleanup; sleep 1; apply; }
+stop()    { teardown; }
+restart() { teardown; sleep 1; apply; }

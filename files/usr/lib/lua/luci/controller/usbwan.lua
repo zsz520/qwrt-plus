@@ -14,7 +14,7 @@ function index()
 		return
 	end
 
-	local title = lang_now():match("^zh") and "USB 共享（IPv6）" or "USB Sharing (IPv6)"
+	local title = lang_now():match("^zh") and "USB 网络共享" or "USB Tethering"
 
 	entry({"admin", "network", "usbwan"}, cbi("usbwan"), title, 61).dependent = true
 end

@@ -1,6 +1,7 @@
 config settings 'settings'
 	option enabled '1'
-	option device 'usb0'
+	option device 'auto'
 	option lan 'lan'
+	option ipv6 '1'
 	option usb_priority '1'
 	option metric_wan '20'

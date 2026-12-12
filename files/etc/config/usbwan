@@ -1,0 +1,6 @@
+config settings 'settings'
+	option enabled '1'
+	option device 'usb0'
+	option lan 'lan'
+	option usb_priority '1'
+	option metric_wan '20'

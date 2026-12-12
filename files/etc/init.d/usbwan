@@ -1,0 +1,114 @@
+#!/bin/sh /etc/rc.common
+# usbwan - USB 共享上网：IPv6 中继（odhcpd relay）+ USB/有线优先级
+START=98
+STOP=12
+
+. /lib/functions.sh
+
+EXTRA_COMMANDS="apply status"
+EXTRA_HELP="	apply	重新应用配置
+	status	查看当前状态"
+
+CONF="usbwan"
+
+load_cfg() {
+	config_load "$CONF"
+	config_get_bool enabled   settings enabled      0
+	config_get      dev       settings device       "usb0"
+	config_get      lan_if    settings lan          "lan"
+	config_get_bool usbpri    settings usb_priority 1
+	config_get      m_wan     settings metric_wan   20
+}
+
+ra_on() {
+	local d="$1"
+	[ -d "/sys/class/net/$d" ] || return 1
+	sysctl -w "net.ipv6.conf.$d.accept_ra=2"        >/dev/null 2>&1
+	sysctl -w "net.ipv6.conf.$d.accept_ra_defrtr=1" >/dev/null 2>&1
+	sysctl -w "net.ipv6.conf.$d.accept_ra_rt_info_max_plen=128" >/dev/null 2>&1
+	return 0
+}
+
+ensure_wwan6() {
+	[ "$(uci -q get network.wwan6)" = "interface" ] && return 0
+	uci set network.wwan6=interface
+	uci set network.wwan6.device="$dev"
+	uci set network.wwan6.proto="none"
+	uci commit network
+	ifup wwan6 >/dev/null 2>&1
+	logger -t usbwan "创建 wwan6 ($dev, proto none)"
+	return 0
+}
+
+apply() {
+	load_cfg
+	[ "$enabled" = "1" ] || { logger -t usbwan "已禁用"; return 0; }
+
+	if ! ra_on "$dev"; then
+		logger -t usbwan "未发现 $dev，执行回退"
+		cleanup
+		return 0
+	fi
+
+	ensure_wwan6
+
+	local c=0
+	[ "$(uci -q get dhcp.wwan6.interface)" = "wwan6" ] || { uci set dhcp.wwan6=dhcp; uci set dhcp.wwan6.interface="wwan6"; c=1; }
+	[ "$(uci -q get dhcp.wwan6.master)"    = "1" ]     || { uci set dhcp.wwan6.master="1"; c=1; }
+	[ "$(uci -q get dhcp.wwan6.ra)"        = "relay" ] || { uci set dhcp.wwan6.ra="relay"; c=1; }
+	[ "$(uci -q get dhcp.wwan6.dhcpv6)"    = "relay" ] || { uci set dhcp.wwan6.dhcpv6="relay"; c=1; }
+	[ "$(uci -q get dhcp.wwan6.ndp)"       = "relay" ] || { uci set dhcp.wwan6.ndp="relay"; c=1; }
+	[ "$(uci -q get dhcp.$lan_if.ra)"      = "relay" ] || { uci set dhcp.$lan_if.ra="relay"; c=1; }
+	[ "$(uci -q get dhcp.$lan_if.dhcpv6)"  = "relay" ] || { uci set dhcp.$lan_if.dhcpv6="relay"; c=1; }
+	[ "$(uci -q get dhcp.$lan_if.ndp)"     = "relay" ] || { uci set dhcp.$lan_if.ndp="relay"; c=1; }
+	if [ "$c" = "1" ]; then
+		uci commit dhcp
+		/etc/init.d/odhcpd restart >/dev/null 2>&1
+		logger -t usbwan "odhcpd 切换为 relay 模式"
+	fi
+
+	# USB 优先：把有线 wan 的 metric 抬到 m_wan，usb(wwan 默认 0) 自然优先；
+	# usb_priority=0 时把 wan 拉回 0，即有线优先。
+	local want=0
+	[ "$usbpri" = "1" ] && want="$m_wan"
+	if [ "$(uci -q get network.wan.metric)" != "$want" ]; then
+		uci set network.wan.metric="$want"
+		uci commit network
+		ifup wan >/dev/null 2>&1
+		logger -t usbwan "有线 wan metric=$want（USB 优先=$usbpri）"
+	fi
+	return 0
+}
+
+cleanup() {
+	load_cfg
+	if [ "$(uci -q get dhcp.$lan_if.ra)" = "relay" ]; then
+		uci set dhcp.$lan_if.ra="server"
+		uci set dhcp.$lan_if.dhcpv6="server"
+		uci -q delete dhcp.$lan_if.ndp
+		uci -q delete dhcp.wwan6
+		uci commit dhcp
+		/etc/init.d/odhcpd restart >/dev/null 2>&1
+		logger -t usbwan "usb 不在，$lan_if 恢复 RA/DHCPv6 server"
+	fi
+	uci -q delete network.wwan6
+	uci commit network
+	return 0
+}
+
+status() {
+	load_cfg
+	echo "enabled=$enabled device=$dev lan=$lan_if usb_priority=$usbpri wan_metric=$m_wan"
+	echo "--- usb0 ipv6 ---"
+	ip -6 addr show "$dev" 2>/dev/null | grep "scope global" || echo "(无全局 IPv6)"
+	echo "--- default route ---"
+	ip -6 route show default | head -2
+	echo "--- odhcpd ---"
+	echo "lan.ra=$(uci -q get dhcp.$lan_if.ra) wwan6.master=$(uci -q get dhcp.wwan6.master)"
+	echo "--- ipv4 default ---"
+	ip route show default
+}
+
+start()   { apply; }
+stop()    { cleanup; }
+restart() { cleanup; sleep 1; apply; }

@@ -1,0 +1,5 @@
+*.ipk
+*.tar.gz
+.ipk-build/
+build_dir/
+staging_dir/

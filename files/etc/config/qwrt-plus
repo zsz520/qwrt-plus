@@ -16,7 +16,7 @@ config wifi 'wifi'
 
 config ap 'ap'
 	option enabled '0'
-	option uplink 'eth3'
+	# uplink 不写死：留空时自动取原 WAN 口的 device（不同机型叫法不同，eth3 / eth1 …）
 	option mgmt 'dhcp'
 	option ip '192.168.1.2'
 	option netmask '255.255.255.0'

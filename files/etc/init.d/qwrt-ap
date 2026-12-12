@@ -24,10 +24,20 @@ BK=/etc/qwrt-plus/ap-backup
 MARK=/etc/qwrt-plus/ap.active
 LOCK=/var/run/qwrt-ap.lock
 
+# 原 WAN 口名（不同机型不一样：亚瑟 eth3、Cudy TR3000 eth1），别写死
+wan_dev() {
+	local d
+	d=$(uci -q get network.wan.device)
+	[ -n "$d" ] || d=$(uci -q get network.wan.ifname)
+	[ -n "$d" ] || d=$(uci -q get "$CONF.ap.old_uplink")
+	[ -n "$d" ] || d=$(uci -q get network.wan6.device)
+	echo "${d:-eth3}"
+}
+
 load_cfg() {
 	config_load "$CONF"
 	config_get_bool enabled  ap enabled     '0'
-	config_get      uplink   ap uplink      'eth3'
+	config_get      uplink   ap uplink      "$(wan_dev)"
 	config_get      mgmt     ap mgmt        'dhcp'
 	config_get      ipaddr   ap ip          '192.168.1.2'
 	config_get      netmask  ap netmask     '255.255.255.0'

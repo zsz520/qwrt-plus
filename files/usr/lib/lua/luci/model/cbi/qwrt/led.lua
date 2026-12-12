@@ -17,9 +17,34 @@ local function led_info(name)
 	return (trig ~= "" and trig or "none"), (bri ~= "" and bri or "0")
 end
 
+-- 按通配依次找本机存在的 LED（和服务端 qwrt-led 的 pick_led 规则保持一致）
+local function first_match(...)
+	for _, pat in ipairs({ ... }) do
+		for _, n in ipairs(leds) do
+			if n:match(pat) then return n end
+		end
+	end
+	return ""
+end
+
+local function present(v)
+	if v == nil or v == "" then return false end
+	for _, n in ipairs(leds) do
+		if n == v then return true end
+	end
+	return false
+end
+
+-- 各机型 LED 命名完全不同：亚瑟 red:status/green:status，Cudy TR3000 red:power/white:status
+local red_guess   = first_match("red", "power")
+local green_guess = first_match("green", "white", "status")
+
 local enabled = uci:get("qwrt-plus", "led", "enabled") or "1"
-local red     = uci:get("qwrt-plus", "led", "red") or "red:status"
-local green   = uci:get("qwrt-plus", "led", "green") or "green:status"
+local red     = uci:get("qwrt-plus", "led", "red")
+local green   = uci:get("qwrt-plus", "led", "green")
+-- 配置里写的灯在本机不存在（换了机型、沿用默认 conffile）→ 显示实际会用的那个
+if not present(red)   then red   = red_guess   end
+if not present(green) then green = green_guess end
 local state   = sh("cat /var/run/qwrt-led.state 2>/dev/null")
 -- 进程命令行是 /bin/sh /usr/bin/qwrt-led，pidof 匹配不到，用 ps 匹配
 local running = sh("ps w 2>/dev/null | grep -q '[q]wrt-led' && echo 1")
@@ -81,7 +106,7 @@ o.description = T("Starts the qwrt-led daemon; turning it off restores the origi
 	"启动 qwrt-led 守护进程；关闭时把它动过的 LED 的 trigger 与亮度还原成进入前的样子。")
 
 o = s:option(ListValue, "red", T("Red LED (offline)", "红灯（未联网）"))
-o.default = "red:status"
+o.default = present(red) and red or (red_guess ~= "" and red_guess or "red:status")
 o.rmempty = false
 for _, name in ipairs(leds) do
 	o:value(name, name)
@@ -90,7 +115,7 @@ o.description = T("Lit while there is no default route (or the ping check fails)
 	"没有默认路由（或 ping 探测失败）时点亮。")
 
 o = s:option(ListValue, "green", T("Green LED (online)", "绿灯（已联网）"))
-o.default = "green:status"
+o.default = present(green) and green or (green_guess ~= "" and green_guess or "green:status")
 o.rmempty = false
 for _, name in ipairs(leds) do
 	o:value(name, name)

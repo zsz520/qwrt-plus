@@ -6,8 +6,14 @@ local T, esc, sh, card, pill = ui.T, ui.esc, ui.sh, ui.card, ui.pill
 local uci = require "luci.model.uci".cursor()
 
 -- 以下都在页面渲染时取一次，只读
+-- 上联口默认取原 WAN 口（不同机型叫法不同：亚瑟 eth3、Cudy TR3000 eth1）
+local wan_dev = sh("uci -q get network.wan.device")
+if wan_dev == "" then wan_dev = sh("uci -q get network.wan.ifname") end
+if wan_dev == "" then wan_dev = "eth3" end
+
 local is_ap   = sh("test -f /etc/qwrt-plus/ap.active && echo 1") == "1"
-local uplink  = uci:get("qwrt-plus", "ap", "uplink") or "eth3"
+local uplink  = uci:get("qwrt-plus", "ap", "uplink")
+if (uplink == nil) or (uplink == "") then uplink = wan_dev end
 local carrier = (sh("cat /sys/class/net/" .. uplink .. "/carrier 2>/dev/null") == "1")
 local addr    = sh("ip -4 addr show br-lan | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | tr '\\n' ' '")
 local dhcp_on = sh("uci -q get dhcp.lan.ignore") ~= "1"
@@ -69,10 +75,11 @@ o.description = T("Saving with this on applies AP mode immediately; the manageme
 	"勾选保存 = 立即切换为 AP（管理 IP 会变）；取消勾选保存 = 从备份恢复路由模式（不动 WiFi 设置）。")
 
 o = s:option(Value, "uplink", T("Uplink port (to the main router)", "上联口（接主路由）"))
-o.default = "eth3"
+o.default = wan_dev
 o.rmempty = false
-o.description = T("The physical port plugged into the AC. It will be bridged into the LAN.",
-	"插上级主路由的那个物理口，会被桥接进 LAN。常见是原 WAN 口 eth3。")
+o.description = T("The physical port plugged into the AC. It will be bridged into the LAN. "
+	.. "Defaults to this machine's original WAN port (" .. wan_dev .. ").",
+	"插上级主路由的那个物理口，会被桥接进 LAN。默认就是本机原来的 WAN 口（" .. wan_dev .. "）。")
 
 o = s:option(ListValue, "mgmt", T("Management address", "管理地址"))
 o:value("dhcp", T("DHCP from upstream (recommended)", "由上级 DHCP 下发（推荐）"))

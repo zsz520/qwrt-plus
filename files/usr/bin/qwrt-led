@@ -29,6 +29,20 @@ led_set() {
 	echo "$val" > "/sys/class/leds/$name/brightness" 2>/dev/null
 }
 
+# LED 名字各机型不同（亚瑟 red:status / green:status，Cudy TR3000 red:power / white:status）
+# 配置里的灯不存在时按通配挑一个能用的，避免整块灯效白写
+pick_led() {
+	local cur="$1" alt l
+	shift
+	led_exists "$cur" && { echo "$cur"; return 0; }
+	for alt in "$@"; do
+		for l in $(ls /sys/class/leds 2>/dev/null); do
+			case "$l" in $alt) echo "$l"; return 0;; esac
+		done
+	done
+	echo ""
+}
+
 save_orig() {
 	: > "$ORIG"
 	local l n t b
@@ -77,6 +91,10 @@ main() {
 	case "$interval" in ''|*[!0-9]*) interval=10 ;; esac
 	[ "$interval" -ge 3 ] || interval=3
 
+	red=$(pick_led "$red" '*red*' '*power*')
+	green=$(pick_led "$green" '*green*' '*white*' '*status*')
+	[ "$red" = "$green" ] && green=""
+
 	save_orig $red $green $others
 	log "启动：红=$red 绿=$green 其它=${others:-无} 判定=$check 间隔=${interval}s"
 
@@ -95,6 +113,9 @@ main() {
 		config_get interval "$SEC" interval "10"
 		case "$interval" in ''|*[!0-9]*) interval=10 ;; esac
 		[ "$interval" -ge 3 ] || interval=3
+		red=$(pick_led "$red" '*red*' '*power*')
+		green=$(pick_led "$green" '*green*' '*white*' '*status*')
+		[ "$red" = "$green" ] && green=""
 
 		if is_online "$check" "$host"; then
 			[ "$red" != "$green" ] && led_set "$red" 0

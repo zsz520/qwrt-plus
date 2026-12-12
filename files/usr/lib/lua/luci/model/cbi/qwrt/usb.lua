@@ -30,6 +30,7 @@ if dev ~= "" then
 		.. "echo \"usbspeed=$(cat $pdev/speed 2>/dev/null)\"; "
 		.. "echo \"usb3port=$(for r in /sys/bus/usb/devices/usb*; do s=$(cat $r/speed 2>/dev/null); "
 		.. "case $s in 5000|10000|20000) echo 1; exit 0;; esac; done)\"; "
+		.. "echo \"usb3off=$(uci -q get qwrt-plus.usb.usb3_off)\"; "
 		.. "echo \"v4=$(ip -4 addr show $d 2>/dev/null | sed -n 's/.*inet \\([0-9.]*\\/[0-9]*\\).*/\\1/p' | head -1)\"; "
 		.. "echo \"gw4=$(ip route show default dev $d 2>/dev/null | sed -n 's/.*via \\([0-9.]*\\).*/\\1/p' | head -1)\"; "
 		.. "echo \"v6=$(ip -6 addr show $d 2>/dev/null | grep -m1 'scope global' | sed 's/.*inet6 //;s/ .*//')\"; "
@@ -120,6 +121,11 @@ live.cfgvalue = function()
 		{ T("USB port", "USB 端口"), esc(info.port ~= "" and info.port or "-") },
 		{ T("USB spec", "USB 规格"), esc(info.usbrev ~= "" and info.usbrev or "-") },
 		{ T("Link speed", "链路速率"), usb_rate_s },
+		{ T("USB 3.0 bus", "USB 3.0 总线"), (info.usb3port ~= "1")
+			and T("not present on this board", "本机没有 3.0 总线")
+			or ((info.usb3off == "1")
+				and pill(T("off — USB2 only, no 2.4G interference", "已关闭（只跑 USB2，无 2.4G 干扰）"), "warn")
+				or pill(T("on — 5 Gbps available", "已开启（可用 5 Gbps）"), "ok")) },
 		{ T("MAC", "MAC"), esc(info.mac ~= "" and info.mac or "-") },
 		{ "MTU", esc(info.mtu ~= "" and info.mtu or "-") },
 		{ T("Selection", "选择方式"), (info.mode == "auto")
@@ -166,13 +172,26 @@ o.description = T("auto = detect any NIC that sits on the USB bus. The name is a
 	"auto = 自动识别所有挂在 USB 总线上的网卡。名字由内核按本机网口数量分配"
 	.. "（可能是 eth4 / eth5 / usb0 / wwan0，不固定），插件不依赖名字；也可手填网卡名。")
 
-o = s:option(Flag, "usb3_prefer", T("Prefer USB 3.0 (fastest link)", "USB 3.0 优先（选最快链路）"))
+o = s:option(Flag, "usb3_off", T("Turn off USB 3.0 (reduce 2.4G interference)",
+	"关闭 USB 3.0 超速链路（降低 2.4G 干扰）"))
+o.default = 0
+o.rmempty = false
+o.description = T("Unbinds the SuperSpeed root hub, so USB 3.x devices fall back to USB 2.0 "
+	.. "high-speed (480 Mbps). Only 5 Gbps links cause the broadband noise that hurts 2.4 GHz WiFi. "
+	.. "A USB 2.0 device (like most tethering dongles) is unaffected either way. "
+	.. "After switching, re-plug the USB device once.",
+	"解绑 USB3 超速根集线器，USB 3.x 设备只能以 USB2 高速（480 Mbps）枚举。"
+	.. "只有 5 Gbps 链路才会产生干扰 2.4G 无线的宽带噪声；本身就是 USB2.0 的设备（多数随身 WiFi）不受影响。"
+	.. "切换后需重新插拔一次 USB 设备。")
+
+o = s:option(Flag, "usb3_prefer", T("Prefer the fastest link (multiple NICs)",
+	"多网卡时优先最快链路"))
 o.default = 1
 o.rmempty = false
-o.description = T("With several USB NICs plugged in (phone + dongle), pick the one whose USB link "
-	.. "speed is highest — e.g. a 5 Gbps USB 3.0 port wins over 480 Mbps. A single NIC is unaffected.",
-	"同时插了多块 USB 网卡（手机 + 随身 WiFi）时，选 USB 链路速率最高的那块"
-	.. "（USB 3.0 的 5 Gbps 优先于 480 Mbps）；只插一块时无任何影响。")
+o.description = T("Only decides which NIC to use when several USB NICs are plugged in "
+	.. "(the 5 Gbps one wins). It does NOT change any link speed. A single NIC is unaffected.",
+	"只在同时插了多块 USB 网卡时决定用哪块（5 Gbps 的优先），不会改变任何链路的速率；"
+	.. "只插一块时无任何影响。")
 
 o = s:option(Value, "lan", T("LAN interface", "LAN 接口"))
 o.default = "lan"

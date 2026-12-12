@@ -29,6 +29,7 @@ load_cfg() {
 	config_get_bool ipv6    usb ipv6         1
 	config_get_bool usbpri  usb usb_priority 1
 	config_get_bool usb3    usb usb3_prefer  1
+	config_get_bool usb3off usb usb3_off     0
 	config_get      m_wan   usb metric_wan   20
 }
 
@@ -108,6 +109,32 @@ find_dev() {
 		[ -d "/sys/class/net/$d" ] && is_usb_net "$d" && { echo "$d"; return 0; }
 	done
 	list_usb_nets | head -1
+}
+
+# USB 3.0 超速总线开关
+# 关闭 = 解绑 SuperSpeed 根集线器的 hub 驱动 → USB3 设备只能以 USB2 高速(480Mbps)枚举，
+# 从而消除 5 Gbps 链路对 2.4GHz 无线的宽带干扰。注意：切换后已插着的 USB3 设备需重新插拔一次。
+usb3_apply() {
+	local want="$1" r sp bus
+	for r in /sys/bus/usb/devices/usb*; do
+		[ -d "$r" ] || continue
+		sp=$(cat "$r/speed" 2>/dev/null)
+		case "$sp" in 5000|10000|20000) ;; *) continue ;; esac
+		bus=$(cat "$r/busnum" 2>/dev/null)
+		[ -n "$bus" ] || continue
+		if [ "$want" = "1" ]; then
+			if [ -e "/sys/bus/usb/drivers/hub/$bus-0:1.0" ]; then
+				echo -n "$bus-0:1.0" > /sys/bus/usb/drivers/hub/unbind 2>/dev/null
+				logger -t qwrt-usb "USB3 超速总线已关闭 (bus $bus)"
+			fi
+		else
+			if [ ! -e "/sys/bus/usb/drivers/hub/$bus-0:1.0" ]; then
+				echo -n "$bus-0:1.0" > /sys/bus/usb/drivers/hub/bind 2>/dev/null
+				logger -t qwrt-usb "USB3 超速总线已恢复 (bus $bus)"
+			fi
+		fi
+	done
+	return 0
 }
 
 ra_on() {
@@ -215,6 +242,8 @@ apply_body() {
 		teardown_body
 		return 0
 	fi
+
+	usb3_apply "$usb3off"
 
 	DEV=$(find_dev)
 	if [ -z "$DEV" ]; then
@@ -332,6 +361,17 @@ status() {
 	echo "lan.ra=$(uci -q get dhcp.$lan_if.ra)  wwan6.master=$(uci -q get dhcp.wwan6.master)"
 	echo "--- firewall wan 区 ---"
 	echo "$(uci -q get "firewall.@zone[$(zone_idx)].network")"
+	echo "--- USB3 超速总线 ---"
+	local r sp bus st
+	for r in /sys/bus/usb/devices/usb*; do
+		sp=$(cat "$r/speed" 2>/dev/null)
+		case "$sp" in 5000|10000|20000) ;; *) continue ;; esac
+		bus=$(cat "$r/busnum" 2>/dev/null)
+		[ -e "/sys/bus/usb/drivers/hub/$bus-0:1.0" ] && st="已开启(5Gbps 可用)" || st="已关闭(只跑 USB2)"
+		echo "  ${r##*/} bus=$bus speed=$sp  → $st"
+	done
+	[ -n "$st" ] || echo "  (本机没有 USB3 超速总线)"
+	echo "  usb3_off=$usb3off"
 }
 
 boot()    { apply; }

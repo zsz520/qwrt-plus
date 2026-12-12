@@ -69,11 +69,18 @@ end
 
 m = Map("qwrt-plus",
 	T("IPv6 Relay", "IPv6 中继"),
-	T("Relay the upstream IPv6 prefix (RA / DHCPv6 / NDP) down to the LAN, so clients get "
-		.. "public IPv6 addresses without PD or NAT66. Works for a wired WAN, a phone over USB, "
-		.. "a portable WiFi — any interface that already has IPv6.",
-	  "把上游的 IPv6 前缀（RA / DHCPv6 / NDP）中继给 LAN，客户端能直接拿到公网 IPv6，"
-		.. "不需要 PD，也不做 NAT66。有线 WAN、手机 USB 共享、随身 WiFi —— 只要上游口有 IPv6 都能用。"))
+	T("Give the computers and phones behind this router a real public IPv6 address. "
+		.. "Use it when the upstream (a broadband line, a phone shared over USB, a portable WiFi) "
+		.. "already has IPv6 but the devices below still only get IPv4: this router passes the "
+		.. "upstream's IPv6 announcement down to the LAN. It does no address translation and does "
+		.. "not change your IPs — devices use the upstream's own /64. "
+		.. "You do not need it if USB tethering already relays IPv6 (that one wins), or if the "
+		.. "upstream hands out a delegated prefix (PD) that the router can split by itself.",
+	  "让下挂的电脑、手机拿到真正的公网 IPv6 地址。上游（宽带网线、手机 USB 共享、随身 WiFi）"
+		.. "已经能拿到 IPv6、但下面这些设备还是只有 IPv4 时，打开它就行 —— 路由器会把上游的 "
+		.. "IPv6 地址段转发一份给局域网。它不做地址转换、不改你的 IP，设备用的就是上游本来那个 /64。"
+		.. "不需要开的情况：USB 网络共享里已经开了 IPv6 中继（那个优先）；"
+		.. "或者上游本来就给了可分配的前缀（PD），路由器自己能分下去。"))
 
 local st = m:section(NamedSection, "v6", "v6", T("Status", "当前状态"))
 st.anonymous = true
@@ -130,14 +137,15 @@ o = s:option(Flag, "enabled", T("Enable IPv6 relay", "启用 IPv6 中继"))
 o.default = 0
 o.rmempty = false
 o.description = usb_relay
-	and T("USB tethering is relaying IPv6 right now, and it takes priority — saving with this "
-		.. "on will turn it back off automatically. Unplug the USB device (or turn off IPv6 in "
-		.. "USB tethering) first if you want this module to take over.",
+	and T("USB tethering is relaying IPv6 right now, and it has priority — even if you tick this "
+		.. "and save, it will be turned back off automatically. If you want this module to take "
+		.. "over, unplug the USB device first, or turn off IPv6 inside USB tethering.",
 		"USB 共享此刻正在做 IPv6 中继，它优先 —— 就算勾上保存，这里也会被自动关掉。"
-		.. "想用本模块接管，请先拔掉 USB 设备，或在「USB 网络共享」里关掉 IPv6。")
-	or T("Saving with this on writes the odhcpd relay config and restarts odhcpd; "
-		.. "saving with it off restores whatever was there before.",
-		"勾选保存 = 写入 odhcpd 中继配置并重启 odhcpd；取消勾选保存 = 还原成启用前的样子。")
+		.. "想让本模块接管，先拔掉 USB 设备，或者到「USB 网络共享」页面把 IPv6 关掉。")
+	or T("Tick and save → writes the IPv6 relay settings and restarts odhcpd. "
+		.. "Untick and save → puts back exactly what was there before (nothing is left behind).",
+		"勾选保存 = 写入 IPv6 中继配置并重启相关服务；取消勾选保存 = 还原成打开它之前的样子，"
+		.. "不会留下残余配置。")
 
 o = s:option(ListValue, "uplink", T("Upstream interface", "上游接口"))
 o:value("", T("auto detect (recommended)", "自动检测（推荐）"))
@@ -147,9 +155,11 @@ for _, n in ipairs(ifaces) do
 end
 o.default = ""
 o.rmempty = true
-o.description = T("The interface that already has IPv6 from upstream. Auto detect tries "
-	.. "wan6 → wan → any interface with a public IPv6 address.",
-	"已经能从上游拿到 IPv6 的那个接口。自动检测的顺序是 wan6 → wan → 任意有公网 IPv6 的接口。")
+o.description = T("Which port the IPv6 comes in from. Leave it on “auto detect” unless you "
+	.. "have a reason not to — it picks the interface that already has a public IPv6 address, "
+	.. "preferring the IPv6 side of a shared connection (wan6 / wwan6).",
+	"IPv6 是从哪个口进来的。一般保持「自动检测」就行 —— 它会挑那个已经拿到公网 IPv6 的接口，"
+	.. "并优先选共享连接里管 IPv6 的那个（wan6 / wwan6）。")
 
 o = s:option(ListValue, "downlink", T("Downstream interface", "下游接口"))
 for _, n in ipairs(ifaces) do
@@ -157,15 +167,16 @@ for _, n in ipairs(ifaces) do
 end
 o.default = "lan"
 o.rmempty = false
-o.description = T("Where clients connect. Usually the LAN bridge.",
-	"客户端所在的那一侧，通常就是 LAN 桥。")
+o.description = T("Which side the computers and phones are on. Almost always “lan”.",
+	"你的电脑、手机接在哪一侧。绝大多数情况就是 lan，不用改。")
 
 o = s:option(Flag, "aaaa", T("Block AAAA records in DNS", "DNS 里屏蔽 AAAA 记录"))
 o.default = 0
-o.description = T("On: dnsmasq filters AAAA, so clients only see IPv4 addresses — useful when "
-	.. "IPv6 is relayed but flaky. Off (default): let AAAA through.",
-	"开：dnsmasq 过滤 AAAA，客户端只看到 IPv4 —— 中继能用但不稳时可以先这样。"
-	.. "关（默认）：正常放行 AAAA。")
+o.description = T("Only touch this if IPv6 works but some sites seem to hang — with it on, "
+	.. "DNS stops returning IPv6 (AAAA) records, so devices behave as if there were no IPv6 at all. "
+	.. "Off (default) lets both IPv4 and IPv6 through.",
+	"只有「IPv6 能用但某些网站打不开」时才需要动它。开了之后 DNS 不再返回 IPv6（AAAA）记录，"
+	.. "设备就当作没有 IPv6 一样用 IPv4。默认关闭，IPv4 和 IPv6 都正常解析。")
 
 local pv = m:section(NamedSection, "v6", "v6", T("What will change", "将要执行的改动"))
 pv.anonymous = true

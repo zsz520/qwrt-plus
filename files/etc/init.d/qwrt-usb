@@ -54,7 +54,9 @@ list_usb_nets() {
 	local d
 	for d in $(ls /sys/class/net 2>/dev/null); do
 		case "$d" in
-			lo|br-*|ath*|wifi*|bond*|bonding_masters|dummy*|teql*|ifb*|erspan*|gre*|gretap*|sit*|tunl*|ip6*|soc*)
+			lo|br-*|ath*|wifi*|wlan*|ra[0-9]*|rax[0-9]*|apcli*|mesh*|\
+			bond*|bonding_masters|dummy*|teql*|ifb*|erspan*|gre*|gretap*|\
+			sit*|tunl*|ip6*|ip6tnl*|soc*|ppp*|pppoe*|l2tp*|veth*|virbr*|tap*)
 				continue ;;
 		esac
 		is_usb_net "$d" && echo "$d"
@@ -147,7 +149,23 @@ ra_on() {
 }
 
 zone_idx() {
-	uci show firewall 2>/dev/null | sed -n "s/^firewall\.@zone\[\([0-9]*\)\]\.name='wan'\$/\1/p" | head -1
+	# 不写死"名字必须叫 wan"：有些固件的 WAN 区叫 wan2 / internet，
+	# 依次按 名字=wan → network 里含 wan → 第一个开了 masq 的 zone 找
+	local i list
+	list=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\.@zone\[\([0-9]*\)\]\..*/\1/p" | sort -u)
+
+	for i in $list; do
+		[ "$(uci -q get "firewall.@zone[$i].name")" = "wan" ] && { echo "$i"; return 0; }
+	done
+	for i in $list; do
+		case " $(uci -q get "firewall.@zone[$i].network") " in
+			*" wan "*) echo "$i"; return 0 ;;
+		esac
+	done
+	for i in $list; do
+		[ "$(uci -q get "firewall.@zone[$i].masq")" = "1" ] && { echo "$i"; return 0; }
+	done
+	echo ""
 }
 
 zone_add() {

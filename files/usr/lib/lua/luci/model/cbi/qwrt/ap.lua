@@ -27,11 +27,16 @@ local wd_on   = sh("ps w 2>/dev/null | grep -q '[q]wrt-ap-wd' && echo 1") == "1"
 
 m = Map("qwrt-plus",
 	T("One-click AP mode", "一键 AP 模式"),
-	T("Turn this router into a plain wireless access point behind your main router (AC): "
-		.. "the uplink port is bridged into the LAN, this box gets its management IP from the "
-		.. "upstream DHCP, and local DHCP/NAT are switched off.",
-	  "把本机变成上级主路由（AC）后面的纯无线接入点：上联口并入 LAN，管理地址由上级 DHCP 下发，"
-		.. "关闭本机的 DHCP / NAT。适合「AC + 多台 AP」的组网。"))
+	T("Turn this router into a plain WiFi access point managed by your main router. "
+		.. "Use it when you already have a main router and just want to extend WiFi coverage "
+		.. "with this box. After saving, the uplink port becomes a switch port, the management "
+		.. "address is handed out by the upstream router, and this box stops doing DHCP and NAT. "
+		.. "Note: the management address changes — you will need to open the new one.",
+	  "把这台路由器变成一台单纯的无线接入点，由上级主路由统一管理。"
+		.. "适合「家里已经有一台主路由，想再加一台机器扩大 WiFi 覆盖」的情况。"
+		.. "保存后：插上级的那根网线口会变成交换机口，管理地址改由上级分配，"
+		.. "本机的 DHCP 和 NAT 都会关掉。"
+		.. "注意：切换后管理地址会变，需要用新地址重新打开这个页面（地址通常由上级路由下发）。"))
 
 local st = m:section(NamedSection, "ap", "ap", T("Status", "当前状态"))
 st.anonymous = true

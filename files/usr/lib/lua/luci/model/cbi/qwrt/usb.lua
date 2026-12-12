@@ -55,11 +55,18 @@ end
 
 m = Map("qwrt-plus",
 	T("USB Tethering", "USB 网络共享"),
-	T("Creates and maintains the USB-tethered WAN (IPv4) and hands its IPv6 /64 down to LAN "
-		.. "clients via odhcpd relay. Also prefers USB over the wired WAN. "
-		.. "Drop-in replacement for the USB tethering part of luci-app-modemdata.",
-	  "自动创建并维护手机 USB 共享的 WAN（IPv4），同时把它的 IPv6 /64 通过 odhcpd relay 中继给 LAN，"
-		.. "并让 USB 优先、有线兜底。可完全替代 luci-app-modemdata 的 USB 共享功能。"))
+	T("Plug a phone into the USB port with a data cable and every device behind this router "
+		.. "goes online through it — wired and WiFi alike. The router creates the line "
+		.. "automatically and prefers it over the wired WAN; unplug the phone and it falls back "
+		.. "to the cable by itself, no manual switching. If the phone hands out public IPv6, "
+		.. "that is passed down to your devices too. "
+		.. "Nothing to configure in the network pages — this module does it for you. "
+		.. "It replaces the USB tethering part of luci-app-modemdata.",
+	  "手机用数据线插到路由器的 USB 口，全屋设备就能走手机流量上网（有线的、WiFi 的都行）。"
+		.. "路由器会自动把这条线路建好，并且优先走手机 —— 手机会自动抢在网线前面；"
+		.. "拔掉手机后自动切回网线，不用手动操作。手机如果带公网 IPv6，也会一并分给下挂设备。"
+		.. "不用自己进网络设置里加接口，这里勾上就行。"
+		.. "它可以完全替代 luci-app-modemdata 的 USB 共享功能。"))
 
 local st = m:section(NamedSection, "usb", "usb", T("Live status", "当前状态"))
 st.anonymous = true

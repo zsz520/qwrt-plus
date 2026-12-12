@@ -45,6 +45,7 @@ load_cfg() {
 	config_get      dns      ap dns         ''
 	config_get      failsafe ap failsafe_ip '192.168.9.1'
 	config_get_bool fkeep    ap failsafe_keep '0'
+	BR=$(lan_bridge)
 }
 
 # 常驻开关的落地：开 → 补上并保持；关 → 把之前加的地址摘掉（还有别的地址时才摘，避免失联）
@@ -55,11 +56,11 @@ reconcile_failsafe() {
 		( sleep 6; ensure_failsafe ) &
 		return 0
 	fi
-	ip -4 addr show br-lan 2>/dev/null | grep -q " $failsafe/" || return 0
+	ip -4 addr show "$BR" 2>/dev/null | grep -q " $failsafe/" || return 0
 	local n
-	n=$(ip -4 addr show br-lan 2>/dev/null | grep -c "inet ")
+	n=$(ip -4 addr show "$BR" 2>/dev/null | grep -c "inet ")
 	if [ "$n" -gt 1 ]; then
-		ip addr del "$failsafe/24" dev br-lan 2>/dev/null && \
+		ip addr del "$failsafe/24" dev "$BR" 2>/dev/null && \
 			logger -t qwrt-ap "已取消保底地址常驻（$failsafe）"
 	fi
 	return 0
@@ -73,10 +74,10 @@ ensure_failsafe() {
 	local i=0
 	# 桥可能正在重建：重试 30 秒，别只试一次
 	while [ "$i" -lt 15 ]; do
-		ip -4 addr show br-lan 2>/dev/null | grep -q " $failsafe/" && return 0
-		if [ -e /sys/class/net/br-lan ]; then
-			ip link set br-lan up 2>/dev/null
-			if ip addr add "$failsafe/24" dev br-lan 2>/dev/null; then
+		ip -4 addr show "$BR" 2>/dev/null | grep -q " $failsafe/" && return 0
+		if [ -e /sys/class/net/$BR ]; then
+			ip link set "$BR" up 2>/dev/null
+			if ip addr add "$failsafe/24" dev "$BR" 2>/dev/null; then
 				logger -t qwrt-ap "保底管理地址 $failsafe 已常驻（备用入口）"
 				return 0
 			fi
@@ -84,35 +85,67 @@ ensure_failsafe() {
 		sleep 2
 		i=$((i + 1))
 	done
-	logger -t qwrt-ap "保底管理地址 $failsafe 添加失败（br-lan 未就绪）"
+	logger -t qwrt-ap "保底管理地址 $failsafe 添加失败（$BR 未就绪）"
 	return 0
 }
 
+# LAN 桥的 uci 设备段名（新式 @device 段返回段名，旧式桥返回接口段名）
+# 不写死 br-lan：个别固件桥叫 br0，或者 lan 干脆不桥接
 br_dev() {
-	uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.name='br-lan'\$/\1/p" | head -1
+	local dev s
+	dev=$(uci -q get network.lan.device)
+	[ -n "$dev" ] || dev=$(uci -q get network.lan.ifname)
+	[ -n "$dev" ] || dev=br-lan
+	s=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.name='$dev'\$/\1/p" | head -1)
+	[ -n "$s" ] || s="$dev"
+	echo "$s"
 }
 
-zone_idx() {
-	uci show firewall 2>/dev/null | sed -n "s/^firewall\.@zone\[\([0-9]*\)\]\.name='$1'\$/\1/p" | head -1
+# LAN 桥的实际网卡名（多数是 br-lan，也可能是 br0 / eth0 …）
+lan_bridge() {
+	local dev
+	dev=$(uci -q get network.lan.device)
+	[ -n "$dev" ] || dev=$(uci -q get network.lan.ifname)
+	# 旧式桥的 ifname 可能是 "eth0.1 eth1.1" 这种多值，取不到明确的桥名就用 br-lan
+	case "$dev" in
+		*" "*) dev=br-lan ;;
+	esac
+	echo "${dev:-br-lan}"
 }
 
-lan_has_port() {
+# 端口列表挂在哪：新式 device 段用 ports，旧式桥用 ifname
+br_port_key() {
+	[ "$(uci -q get "network.$1")" = "device" ] && echo ports || echo ifname
+}
+
+br_has_port() {
 	local brdev="$1" want="$2" p
-	for p in $(uci -q get "network.$brdev.ports"); do
+	for p in $(uci -q get "network.$brdev.$(br_port_key "$brdev")"); do
 		[ "$p" = "$want" ] && return 0
 	done
 	return 1
 }
 
-port_del() {
-	local brdev="$1" want="$2" p out=""
-	for p in $(uci -q get "network.$brdev.ports"); do
+br_add_port() {
+	local brdev="$1" port="$2"
+	br_has_port "$brdev" "$port" && return 0
+	uci add_list "network.$brdev.$(br_port_key "$brdev")=$port"
+}
+
+br_del_port() {
+	local brdev="$1" want="$2" key p out=""
+	key=$(br_port_key "$brdev")
+	for p in $(uci -q get "network.$brdev.$key"); do
 		[ "$p" = "$want" ] || out="$out $p"
 	done
-	uci -q delete "network.$brdev.ports"
+	uci -q delete "network.$brdev.$key"
 	for p in $out; do
-		uci add_list "network.$brdev.ports=$p"
+		uci add_list "network.$brdev.$key=$p"
 	done
+}
+
+zone_idx() {
+	uci show firewall 2>/dev/null | sed -n "s/^firewall\.@zone\[\([0-9]*\)\]\.name='$1'\$/\1/p" | head -1
 }
 
 is_ap() { [ -f "$MARK" ]; }
@@ -120,10 +153,10 @@ is_ap() { [ -f "$MARK" ]; }
 preview() {
 	load_cfg
 	local brdev; brdev=$(br_dev)
-	echo "上联口: $uplink   桥: br-lan   管理地址: $mgmt   保底地址: $failsafe（$([ "$fkeep" = "1" ] && echo 常驻 || echo 60秒兜底)）"
+	echo "上联口: $uplink   桥: $BR   管理地址: $mgmt   保底地址: $failsafe（$([ "$fkeep" = "1" ] && echo 常驻 || echo 60秒兜底)）"
 	echo "--- 将要执行的改动（不执行）---"
 	echo "1) 备份 network / dhcp / firewall  -> $BK"
-	echo "2) 上联口并入 br-lan: uci add_list network.br-lan.ports='$uplink'"
+	echo "2) 上联口并入 $BR: uci add_list network.$(br_dev).$(br_port_key "$(br_dev)")='$uplink'"
 	echo "3) 删除 network.wan / network.wan6"
 	if [ "$mgmt" = "static" ]; then
 		echo "4) lan: proto=static ip=$ipaddr/$netmask${gateway:+ gw=$gateway}${dns:+ dns=$dns}"
@@ -200,13 +233,13 @@ apply() {
 			mgmt_same=1
 		fi
 	fi
-	if is_ap && [ "$old" = "$uplink" ] && lan_has_port "$brdev" "$uplink" && [ "$mgmt_same" = "1" ]; then
+	if is_ap && [ "$old" = "$uplink" ] && br_has_port "$brdev" "$uplink" && [ "$mgmt_same" = "1" ]; then
 		rm -rf "$LOCK" 2>/dev/null
 		logger -t qwrt-ap "AP 模式无变化，跳过"
 		return 0
 	fi
 	if [ -n "$old" ] && [ "$old" != "$uplink" ]; then
-		port_del "$brdev" "$old"
+		br_del_port "$brdev" "$old"
 		logger -t qwrt-ap "上联口从 $old 改为 $uplink"
 	fi
 	uci set "$CONF.ap.old_uplink=$uplink"
@@ -215,7 +248,7 @@ apply() {
 	[ -f "$MARK" ] || backup
 
 	# 1) 上联口并入 br-lan，去掉 wan/wan6
-	lan_has_port "$brdev" "$uplink" || uci add_list "network.$brdev.ports=$uplink"
+	br_add_port "$brdev" "$uplink"
 	uci -q delete network.wan
 	uci -q delete network.wan6
 
@@ -299,7 +332,7 @@ restore() {
 	load_cfg
 	/etc/init.d/qwrt-ap-wd stop    >/dev/null 2>&1
 	/etc/init.d/qwrt-ap-wd disable >/dev/null 2>&1
-	ip addr del "$failsafe/24" dev br-lan 2>/dev/null
+	ip addr del "$failsafe/24" dev "$BR" 2>/dev/null
 
 	uci set "$CONF.ap.enabled"='0'
 	uci -q delete "$CONF.ap.old_uplink"
@@ -329,10 +362,10 @@ status() {
 	load_cfg
 	local brdev; brdev=$(br_dev)
 	printf '模式: %s\n' "$(is_ap && echo 'AP（接入点）' || echo '路由')"
-	printf '上联口: %s   桥: br-lan\n' "$uplink"
-	printf 'br-lan proto: %s\n' "$(uci -q get network.lan.proto)"
-	printf 'br-lan 地址: %s\n' "$(ip -4 addr show br-lan 2>/dev/null | sed -n 's/.*inet \([0-9.]*\/[0-9]*\).*/\1/p' | tr '\n' ' ')"
-	printf '保底地址: %s（%s）\n' "$failsafe" "$(ip -4 addr show br-lan 2>/dev/null | grep -q " $failsafe/" && echo '当前已挂上，可作备用管理入口' || echo '当前未挂上')"
+	printf '上联口: %s   桥: %s\n' "$uplink" "$BR"
+	printf 'LAN proto: %s\n' "$(uci -q get network.lan.proto)"
+	printf 'LAN 地址: %s\n' "$(ip -4 addr show "$BR" 2>/dev/null | sed -n 's/.*inet \([0-9.]*\/[0-9]*\).*/\1/p' | tr '\n' ' ')"
+	printf '保底地址: %s（%s）\n' "$failsafe" "$(ip -4 addr show "$BR" 2>/dev/null | grep -q " $failsafe/" && echo '当前已挂上，可作备用管理入口' || echo '当前未挂上')"
 	printf '保底守护: %s（%s）\n' "$(ps w 2>/dev/null | grep -q '[q]wrt-ap-wd' && echo '运行中' || echo '未运行')" "$([ "$fkeep" = "1" ] && echo '常驻模式' || echo '断开 60 秒才补，恢复即摘')"
 	printf 'DHCP 服务(dnsmasq): %s\n' "$([ "$(uci -q get dhcp.lan.ignore)" = "1" ] && echo '关闭' || echo '开启')"
 	printf 'odhcpd: %s\n' "$(/etc/init.d/odhcpd enabled 2>/dev/null && echo enabled || echo disabled)"

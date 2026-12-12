@@ -12,7 +12,15 @@
 CONF=qwrt-plus
 MARK=/etc/qwrt-plus/ap.active
 STATE=/var/run/qwrt-ap-wd.state
-BR=${QWRT_AP_WD_BR:-br-lan}      # 被监控的桥（调试时可指向测试接口）
+# 被监控的桥：先看显式指定，再取 LAN 的实际设备名（多数 br-lan，也可能 br0）
+if [ -n "$QWRT_AP_WD_BR" ]; then
+	BR="$QWRT_AP_WD_BR"
+else
+	BR=$(uci -q get network.lan.device)
+	[ -n "$BR" ] || BR=$(uci -q get network.lan.ifname)
+	case "$BR" in *" "*) BR=br-lan ;; esac
+	[ -n "$BR" ] || BR=br-lan
+fi
 TICK=${QWRT_AP_WD_TICK:-5}       # 轮询间隔（秒）
 NEED=${QWRT_AP_WD_NEED:-60}      # 连续多久没有上级地址才补保底
 
